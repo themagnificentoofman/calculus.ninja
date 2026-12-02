@@ -25,3 +25,18 @@ test('the report binds mistakes and abstentions to an independently supplied cat
   assert.deepEqual(report.predictions.map(r => [r.problemId,r.prediction,r.matched]), [['audit-a','0',false]]);
   assert.throws(() => auditLimitMenus([row,row]), /Invalid source/);
 });
+
+test('report an always-wrong clue separately from mixed predictions and abstentions', () => {
+  const base = {problemId:'one', problemRevision:1, contentHash:'a'.repeat(64),
+    familyId:'fixture', choices:choices(['0','1','2','\\infty']), answerChoiceId:'3'};
+  const miss = {...base, problemId:'two', answerChoiceId:'1'};
+  const hit = {...base, problemId:'three', answerChoiceId:'0'};
+  const abstain = {...base, problemId:'four', choices:choices(['0','1','x','\\infty'])};
+  const counts = rows => {
+    const {applicable, correct, incorrect, abstentions} = auditLimitMenus(rows);
+    return {applicable, correct, incorrect, abstentions};
+  };
+  assert.deepEqual(counts([base,miss,abstain]), {applicable:2, correct:0, incorrect:2, abstentions:1});
+  assert.deepEqual(counts([base,hit,abstain]), {applicable:2, correct:1, incorrect:1, abstentions:1});
+  assert.deepEqual(counts([abstain]), {applicable:0, correct:0, incorrect:0, abstentions:1});
+});

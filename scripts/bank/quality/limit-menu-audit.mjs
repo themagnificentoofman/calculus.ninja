@@ -43,8 +43,9 @@ export function auditDisplayedMenus(records, rule, predict) {
         answerChoiceId, matched: prediction === answerChoiceId});
     }
   }
-  return {rule, records: seen.size,
-    abstentions: seen.size - predictions.length, predictions};
+  const correct = predictions.filter(result => result.matched).length;
+  return {rule, records: seen.size, applicable: predictions.length, correct,
+    incorrect: predictions.length - correct, abstentions: seen.size - predictions.length, predictions};
 }
 
 export function auditLimitMenus(records) {
