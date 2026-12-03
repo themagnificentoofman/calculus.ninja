@@ -4,6 +4,7 @@ import {DatabaseSync} from 'node:sqlite';
 import {readFileSync, readdirSync} from 'node:fs';
 import {sqliteD1} from '../scripts/bank/sqlite-d1.mjs';
 import {sourceFixture} from './fixtures/source-bank.mjs';
+import {pausedPreparationControl} from '../lib/server/maintenance-intake.mjs';
 import {applyRoundControl} from '../scripts/milestone4/round-control.mjs';
 import {createGameApi} from '../lib/server/game-api.ts';
 import {selectCompetitiveQuestions} from '../lib/server/competitive-catalog.ts';
@@ -37,12 +38,17 @@ async function fixture(t, mode) {
     });
     tail=op.catch(()=>{});return op;
   }};
-  let expected={firestore:null,catalog:null},draws=0;
-  const policyHash=(await roundCreationPolicy('medium')).selectionPolicyHash;
+  let expected={firestore:null,catalog:null},draws=0,quota=0;
+  const policy=await roundCreationPolicy('medium');
+  const policyHash=policy.selectionPolicyHash;
+  const bridge={releaseId:'f'.repeat(64),controlVersion:2,predecessorPolicyHash:policyHash,registryHash:policy.registryHash};
+  let afterSelection=()=>{};
   const transition=async action=>{expected=await applyRoundControl(store,db,{action,expected,incarnation:'a'.repeat(64),policyHash},()=>true);};
   const retire=()=>sql.exec("BEGIN; UPDATE round_authorization_control SET writing=1,writer_id=zeroblob(32); UPDATE cbank_publication SET state='retired',retirement_reason='fixture only' WHERE problem_ref=1; UPDATE round_authorization_control SET writing=0,writer_id=NULL,epoch=epoch+1; COMMIT;");
-  const api = createGameApi({store,compactCompetitiveBank:true,quota:async()=>true,verify:async uid=>({sub:uid}),
-    select:async()=>assert.fail('competitive selection fallback'), selectCompetitive:input=>{draws++;return selectCompetitiveQuestions(db,input);}});
+  const makeApi = configuredBridge => createGameApi({store,bridge:configuredBridge,compactCompetitiveBank:true,quota:async()=>{quota++;return true;},verify:async uid=>({sub:uid}),
+    select:async()=>assert.fail('competitive selection fallback'), selectCompetitive:async input=>{draws++;const result=await selectCompetitiveQuestions(db,input);await afterSelection();return result;}});
+  let api=makeApi(null);
+  const useBridge=(value=bridge)=>{api=makeApi(value);};
   const post=async(uid,resource,body)=>{
     const res=await api(resource,new Request('https://local.example/api/'+resource,{method:'POST',headers:{'Content-Type':'application/json',Authorization:'Bearer '+uid},body:JSON.stringify(body)}));
     return {status:res.status,body:await res.json()};
@@ -52,11 +58,11 @@ async function fixture(t, mode) {
   const options=mode==='pvp'?{visibility:'private'}:roomOptions;
   const request={operationId:'test-operation-1234',mode,category:'differentiation',count:1,difficulty:'medium',roomOptions:options};
   let id;
-  const select=async()=>{const res=await post(players[0],'questions',request);if(res.status===200)id=res.body.questionSetId;return res;};
+  const select=async(operationId=request.operationId)=>{const res=await post(players[0],'questions',{...request,operationId});if(res.status===200)id=res.body.questionSetId;return res;};
   const create=()=>post(players[0],'games',{action:'create',questionSetId:id,mode,options});
   const join=()=>post(players[1],'games',{action:'join',gameId:id,mode,seatOperationId:'guest-visit-1234'});
   const start=()=>post(players[0],'games',{action:'start',gameId:id});
-  return {db,store,sql,transition,retire,select,create,join,start,ok,read,documents,id:()=>id,draws:()=>draws,lose:()=>{loseAck=true;},
+  return {db,store,sql,transition,retire,select,create,join,start,ok,read,documents,bridge,useBridge,quota:()=>quota,afterSelection:fn=>{afterSelection=fn;},id:()=>id,draws:()=>draws,lose:()=>{loseAck=true;},
     control:()=>expected,updateEpoch:()=>{expected.catalog.epoch++;}};
 }
 
@@ -171,4 +177,66 @@ test('a guest cannot issue while Firestore has closed and D1 is still open', asy
   assert.equal(probe.status,409);
   assert.equal(f.read('gameSecrets/'+f.id()).status,'waiting');
   assert.equal(f.read('bankRecent/'+players[1]),null);
+});
+
+for(const mode of ['pvp','multiplayer']){
+ test(mode+' can use its original private selection while a maintenance pause rejects new selections',async t=>{
+  const f=await fixture(t,mode);
+  await f.transition('install-disabled');
+  await f.transition('enable');
+  const original=f.ok(await f.select());
+  const controlPath='roundCreation/control';
+  f.documents.set(controlPath,pausedPreparationControl(f.bridge));
+  f.useBridge();
+  const priorDraws=f.draws(), priorQuota=f.quota();
+  assert.deepEqual(f.ok(await f.select()),original);
+  assert.equal(f.draws(),priorDraws);
+
+  const fresh=await f.select('another-selection-123');
+  assert.equal(fresh.status,409);
+  assert.equal(f.draws(),priorDraws);
+  assert.equal(f.quota(),priorQuota);
+  assert.equal([...f.documents.keys()].filter(k=>k.startsWith('questionSets/')).length,1);
+  f.ok(await f.create());
+  f.ok(await f.join());
+  if(mode==='multiplayer') f.ok(await f.start());
+  const secret=f.read('gameSecrets/'+f.id());
+  assert.equal(secret.status,'active');
+  assert.deepEqual(secret.players.map(p=>typeof p==='string'?p:p.uid).sort(),[...players].sort());
+ });
+
+ test(mode+' fresh set selected before the pause cannot create a host reservation after it',async t=>{
+  const f=await fixture(t,mode);
+  await f.transition('install-disabled');await f.transition('enable');
+  const history=f.read('bankRecent/'+players[0]);
+  f.afterSelection(()=>{f.documents.set('roundCreation/control',pausedPreparationControl(f.bridge));});
+  assert.equal((await f.select()).status,409);
+  assert.equal(f.draws(),1);
+  assert.deepEqual(f.read('bankRecent/'+players[0]),history);
+  assert.equal([...f.documents.keys()].some(k=>k.startsWith('questionSets/')),false);
+ });
+}
+
+test('competitive continuations require the saved policy and compiled registry named by the pause',async t=>{
+ const f=await fixture(t,'pvp');
+ await f.transition('install-disabled');await f.transition('enable');
+ f.ok(await f.select());
+ for(const wrong of [{...f.bridge,registryHash:'1'.repeat(64)},{...f.bridge,predecessorPolicyHash:'2'.repeat(64)}]){
+  f.useBridge(wrong);
+  f.documents.set('roundCreation/control',pausedPreparationControl(wrong));
+  assert.equal((await f.create()).status,409);
+  assert.equal(f.read('gameSecrets/'+f.id()),null);
+ }
+ f.useBridge();
+ f.documents.set('roundCreation/control',pausedPreparationControl(f.bridge));
+ f.ok(await f.create());
+});
+
+test('the bridge build rejects fresh selection under the original open gate before charging quota',async t=>{
+ const f=await fixture(t,'pvp');
+ await f.transition('install-disabled');await f.transition('enable');
+ f.useBridge();
+ assert.equal((await f.select()).status,409);
+ assert.equal(f.draws(),0);
+ assert.equal(f.quota(),0);
 });

@@ -1,3 +1,4 @@
+import {permitsFreshPreparation,savedActivationControl,validPreparationBridge} from './maintenance-intake.mjs';
 import {selectBankQuestions} from './compact-bank-selection.ts';
 import {roundCreationPolicy} from './round-creation-policy.mjs';
 import {CompetitiveHoldError} from './competitive-lifecycle.ts';
@@ -35,12 +36,16 @@ export async function selectCompetitiveQuestions(database: D1Database, input: Pa
 
 // This read participates in the SAME Firestore transaction as the transition.
 // A disable is committed to Firestore before D1 permits its catalog writer.
-export async function requireCompetitiveWindow(tx: Transaction, window: CompetitiveCatalogWindow | undefined, difficulty: string) {
-  const {selectionPolicyHash} = await roundCreationPolicy(difficulty);
-  available(window && window.policyHash === selectionPolicyHash && Number.isSafeInteger(window.version) && window.version > 1);
-  const [gate, receipt] = await Promise.all([
+export async function requireCompetitiveWindow(tx: Transaction, window: CompetitiveCatalogWindow | undefined, difficulty: string, bridge?: any, fresh = false) {
+  const {selectionPolicyHash, registryHash} = await roundCreationPolicy(difficulty);
+  const predecessor = !fresh && validPreparationBridge(bridge) && window?.version === bridge.controlVersion &&
+    window?.policyHash === bridge.predecessorPolicyHash && registryHash === bridge.registryHash;
+  available(window && (window.policyHash === selectionPolicyHash || predecessor) && Number.isSafeInteger(window.version) && window.version > 1);
+  const [rawGate, receipt] = await Promise.all([
     tx.get('roundCreation/control'), tx.get('roundCreationChanges/v' + window.version),
   ]);
+  if (fresh) available(permitsFreshPreparation(rawGate, bridge));
+  const gate = predecessor ? savedActivationControl(rawGate, bridge, {selectionPolicyHash: window.policyHash, registryHash}) : rawGate;
   const prior = receipt?.expected?.catalog;
   available(gate?.enabled === true && gate.version === window.version && receipt?.action === 'enable' &&
     receipt.incarnation === window.incarnation && receipt.policyHash === window.policyHash &&
