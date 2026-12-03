@@ -21,7 +21,7 @@ function fixture(revise = value => value) {
     transport: async (url, options) => {
       const {pathname, search} = new URL(url);
       const body = options.body && JSON.parse(options.body);
-      assert.equal(options.redirect,'error');
+      assert.equal(options.redirect,'manual');
       assert.equal(options.headers.Authorization,'Bearer fixture');
       calls.push({pathname,search,body});
       const parts = pathname.split('/');
@@ -125,4 +125,35 @@ test('native preflight reserves both provider pairs before dispatch and preserve
     assert.deepEqual(JSON.parse(history[1].receipt),{reason:'INDEX_ADMIN_HTTP_403'});assert.equal(transmissions.length,5);
     await assert.rejects(indexPreflight({...config,command:'init'}),/EEXIST/);
   } finally {rmSync(temp,{recursive:true,force:true});}
+});
+
+test('a provider redirect is observed once and denied without forwarding credentials', async()=>{
+ let calls=0;const verify=qualifyMaintenanceIndexes({projectId:'fixture',databaseId:'db',token:async()=>'fixture',beforeRequest:()=>{},transport:async(url,options)=>{calls++;assert.equal(options.redirect,'manual');return new Response(null,{status:302,headers:{Location:'https://other.invalid'}});}});
+ await assert.rejects(verify(100),error=>error.code==='INDEX_ADMIN_HTTP_302');assert.equal(calls,1);
+});
+
+test('workerd dispatches the index request once and exposes a redirect without following it', async()=>{
+  const {build}=await import('esbuild');
+  const {Miniflare,Response:WorkerResponse}=await import('miniflare');
+  const {fileURLToPath}=await import('node:url');
+  const root=fileURLToPath(new URL('..',import.meta.url));
+  const bundle=await build({absWorkingDir:root,bundle:true,write:false,format:'esm',platform:'neutral',
+    stdin:{resolveDir:root,contents:`import {qualifyMaintenanceIndexes} from './lib/server/maintenance-indexes.mjs';
+      export default {async fetch() {
+        try {await qualifyMaintenanceIndexes({projectId:'fixture-project',databaseId:'fixture-db',
+          token:async()=>'fixture-token',beforeRequest:()=>{}})(1000);return Response.json({unexpected:true});}
+        catch(error){return Response.json({code:error.code});}
+      }}`},logLevel:'silent'});
+  let dispatched=0;
+  const worker=new Miniflare({modules:true,script:bundle.outputFiles[0].text,compatibilityDate:'2026-05-15',
+    outboundService:async request=>{
+      dispatched++;assert.equal(new URL(request.url).hostname,'firestore.googleapis.com');
+      assert.equal(request.headers.get('authorization'),'Bearer fixture-token');
+      return new WorkerResponse(null,{status:302,headers:{Location:'https://unused.invalid'}});
+    }});
+  try {
+    const reply=await worker.dispatchFetch('http://fixture.invalid/');
+    assert.deepEqual(await reply.json(),{code:'INDEX_ADMIN_HTTP_302'});
+    assert.equal(dispatched,1);
+  } finally {await worker.dispose();}
 });
