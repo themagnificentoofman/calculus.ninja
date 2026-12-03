@@ -6,7 +6,7 @@ import {initializeFreeResponseIndex,indexAdmittedFreeResponse} from '../scripts/
 import {storeAdmittedFreeResponse} from '../scripts/bank/free-response-storage.mjs';
 import {sourceFixture} from './fixtures/source-bank.mjs';
 import {freeResponseFixture} from './fixtures/free-response.mjs';
-import {eligibleMixedQuestionCatalog} from '../lib/server/mixed-question-catalog.mjs';
+import {eligibleMixedQuestionCatalog,MAX_MIXED_MC_ROWS} from '../lib/server/mixed-question-catalog.mjs';
 import {authorizationCatalog,AUTHORIZATION_CATALOG_SQL} from '../lib/server/authorization-catalog.mjs';
 const policyHash='c'.repeat(64),incarnation='d'.repeat(64),input={category:'all',difficulty:'medium'};
 async function setup({control=true}={}){
@@ -133,12 +133,20 @@ test('an oversized out-of-cell MC catalog cannot evade the whole-catalog limit t
  const {eligiblePracticeCatalog}=await import('../lib/server/mixed-catalog-scope.mjs');
  const f=await setup();try{
   const {record,admissions}=f.fixture,index=await compilePracticeCells([record],admissions);
-  f.mutate(()=>f.sql.exec(`INSERT INTO cbank_pools VALUES(2,'source-mc','series','hard','*','mc-fixture',6000);
-   WITH RECURSIVE indices(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM indices WHERE n<6001)
+  f.mutate(()=>f.sql.exec(`INSERT INTO cbank_pools VALUES(2,'source-mc','series','hard','*','mc-fixture',${MAX_MIXED_MC_ROWS});
+   WITH RECURSIVE indices(n) AS (VALUES(2) UNION ALL SELECT n+1 FROM indices WHERE n<${MAX_MIXED_MC_ROWS})
    INSERT INTO cbank_problems SELECT n,printf('cn_%020x',n),1,unhex(printf('%064x',n)),semantic_hash,shared_id,payload_gzip FROM indices JOIN cbank_problems AS original ON original.problem_ref=1;
    INSERT INTO cbank_publication SELECT problem_ref,'approved',NULL FROM cbank_problems WHERE problem_ref>1;
    INSERT INTO cbank_slots SELECT 2,problem_ref-2,problem_ref FROM cbank_problems WHERE problem_ref>1;
    `));
+  const allowed=await eligiblePracticeCatalog(f.db,input,{},1000,admissions,undefined,index);
+  assert.deepEqual(allowed.counts,{'multiple-choice':1,'free-response':1});
+  const overflow=MAX_MIXED_MC_ROWS+1;
+  f.mutate(()=>f.sql.exec(`INSERT INTO cbank_problems
+   SELECT ${overflow},printf('cn_%020x',${overflow}),1,unhex(printf('%064x',${overflow})),semantic_hash,shared_id,payload_gzip
+   FROM cbank_problems WHERE problem_ref=1;
+   INSERT INTO cbank_publication VALUES (${overflow},'approved',NULL);
+   INSERT INTO cbank_slots VALUES (2,${overflow-2},${overflow});`));
   await assert.rejects(eligiblePracticeCatalog(f.db,input,{},1000,admissions,undefined,index),/exceeds its supported bound/);
  }finally{f.close();}
 });

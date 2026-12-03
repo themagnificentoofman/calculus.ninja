@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {openCompact} from '../scripts/bank/compact.mjs';
-import {flattenSources,applyReleasePolicy} from '../scripts/bank/quality/release-policy.mjs';
+import {flattenSources,applyReleasePolicy,MAX_RELEASE_SOURCES} from '../scripts/bank/quality/release-policy.mjs';
 
 function fixture(){
  const db=openCompact(':memory:');
@@ -74,5 +74,26 @@ test('planned aliases cannot create order-dependent chains, cycles, or unbounded
   assert.throws(()=>applyReleasePolicy(db,{...base,familyLineage:[{familyId:'a',constructionId:'b'},{familyId:'b',constructionId:'c'}]},[]),/flattened/);
   assert.throws(()=>applyReleasePolicy(db,{...base,familyLineage:[{familyId:'a',constructionId:'b'},{familyId:'b',constructionId:'a'}]},[]),/flattened/);
   assert.throws(()=>applyReleasePolicy(db,{...base,withdrawals:Array(1025).fill({})},[]),/bound/);
+ }finally{db.close();}
+});
+
+
+test('the bounded closure preserves every source through retry and rejects the next release atomically',()=>{
+ const db=openCompact(':memory:');
+ try{
+  const release=db.prepare("INSERT INTO cbank_releases VALUES (?,'{}',1,'published')");
+  const edge=db.prepare("INSERT INTO cbank_release_sources VALUES (?,?)");
+  const ids=Array.from({length:MAX_RELEASE_SOURCES},(_,i)=>'history-'+String(i).padStart(3,'0'));
+  for(const [i,id] of ids.entries()){
+   release.run(id);
+   for(const parent of ids.slice(0,i))edge.run(id,parent);
+  }
+  release.run('next');release.run('beyond');
+  const manifest={releaseId:'next',parentRelease:ids.at(-1)};
+  assert.deepEqual(applyReleasePolicy(db,manifest,[]).sources,ids);
+  assert.deepEqual(applyReleasePolicy(db,manifest,[]).sources,ids);
+  assert.throws(()=>applyReleasePolicy(db,{releaseId:'beyond',parentRelease:'next'},[]),/Release source bound exceeded/);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM cbank_release_sources WHERE release_id='beyond'").get().n,0);
+  assert.deepEqual(flattenSources(db,ids[63]),ids.slice(0,64));
  }finally{db.close();}
 });

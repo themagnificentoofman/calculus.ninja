@@ -154,3 +154,24 @@ test('superseded contract ambiguity cannot depend on insertion order',async()=>{
   }finally{db.close();}
  }
 });
+
+
+test('the full registration envelope still requires exact stored evidence and gates on serialized bytes',async()=>{
+ const db=database();
+ try{
+  const fixture=await freeResponseFixture();await put(db,fixture);
+  const [entry]=Object.values(fixture.admissions.records);
+  const records={};
+  for(let i=0;i<MAX_FR_REGISTRATIONS-1;i++){
+   const suffix=i.toString(16);
+   records['cn_'+suffix.padStart(20,'0')+'@1#fixture-contract']={...entry,recordHash:suffix.padStart(64,'0')};
+  }
+  Object.assign(records,fixture.admissions.records);
+  const maximum={...fixture.admissions,records};
+  assert.equal(freeResponseEligibilityPolicy(maximum).count,MAX_FR_REGISTRATIONS);
+  assert.deepEqual(await catalog(db,maximum),await catalog(db,fixture.admissions));
+  const long=Object.fromEntries(Object.entries(records).map(([key,value])=>[key.split('#')[0]+'#'+'f'.repeat(101),value]));
+  assert.throws(()=>freeResponseEligibilityPolicy({...maximum,records:long}),/registration data exceeds/);
+  assert.deepEqual(await catalog(db,fixture.admissions),await catalog(db,maximum));
+ }finally{db.close();}
+});

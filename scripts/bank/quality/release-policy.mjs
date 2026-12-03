@@ -7,20 +7,25 @@ import retainedOrigins from './fr-menu-archive.json' with {type:'json'};
 import menuLineage from './fr-menu-lineage.json' with {type:'json'};
 import frRegistry from '../../../lib/server/free-response-admissions.json' with {type:'json'};
 import {menuArchiveForRegistry,validateMenuLineage} from './fr-menu-lineage.mjs';
-export const MAX_RELEASE_SOURCES=64;
+export const MAX_RELEASE_SOURCES=128;
 const registryBytes = readFileSync(new URL('../../../lib/server/free-response-admissions.json',import.meta.url));
 const currentOriginArchive = menuArchiveForRegistry(retainedOrigins, registryBytes);
 
 export function flattenSources(db,parent){
  const seen=new Set(),visiting=new Set();
+ const state=db.prepare('SELECT state FROM cbank_releases WHERE release_id=?');
+ const parents=db.prepare('SELECT source_release_id FROM cbank_release_sources WHERE release_id=? ORDER BY source_release_id LIMIT ?');
  const visit=id=>{
   if(visiting.has(id))throw Error('Release inheritance cycle');
   if(seen.has(id))return;
   if(seen.size+visiting.size>=MAX_RELEASE_SOURCES)throw Error('Release source bound exceeded');
-  const row=db.prepare('SELECT state FROM cbank_releases WHERE release_id=?').get(id);
+  const row=state.get(id);
   if(!row||row.state!=='published')throw Error('Unpublished or missing inherited release: '+id);
   visiting.add(id);
-  for(const child of db.prepare('SELECT source_release_id FROM cbank_release_sources WHERE release_id=? ORDER BY source_release_id').all(id))visit(child.source_release_id);
+  const ancestors=parents.all(id,MAX_RELEASE_SOURCES);
+  // This node itself occupies a slot in the closure.
+  if(ancestors.length===MAX_RELEASE_SOURCES)throw Error('Release source bound exceeded');
+  for(const child of ancestors)visit(child.source_release_id);
   visiting.delete(id);seen.add(id);
  };
  visit(parent);return [...seen].sort();

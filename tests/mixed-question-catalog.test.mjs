@@ -5,7 +5,7 @@ import {initializeFreeResponseIndex,indexAdmittedFreeResponse} from '../scripts/
 import {storeAdmittedFreeResponse} from '../scripts/bank/free-response-storage.mjs';
 import {freeResponseFixture} from './fixtures/free-response.mjs';
 import {sourceFixture} from './fixtures/source-bank.mjs';
-import {eligibleMixedQuestionCatalog,MIXED_CATALOG_SQL} from '../lib/server/mixed-question-catalog.mjs';
+import {eligibleMixedQuestionCatalog,MIXED_CATALOG_SQL,MAX_MIXED_MC_ROWS} from '../lib/server/mixed-question-catalog.mjs';
 import {recordExposures} from '../lib/bank/exposure.ts';
 import {reserveQuestionSet,ReservationConflictError} from '../lib/bank/issuance-reservations.mjs';
 const adapter=(db,before=()=>{})=>({prepare:sql=>({bind:(...args)=>({all:async()=>{before(sql);return {results:db.prepare(sql).all(...args)};}})})});
@@ -126,7 +126,7 @@ test('metadata overflow is unsupported rather than truncated or reported as exha
  const {db,f}=await fixture();try{
  let base;await eligibleMixedQuestionCatalog({prepare:sql=>({bind:(...args)=>({all:async()=>{base=db.prepare(sql).all(...args);return{results:base};}})})},input,{},1000,f.admissions);
  const mc=base.find(r=>r.response_format==='multiple-choice');
- const huge={prepare:()=>({bind:()=>({all:async()=>({results:Array(6001).fill(mc)})})})};
+ const huge={prepare:()=>({bind:()=>({all:async()=>({results:Array(MAX_MIXED_MC_ROWS+1).fill(mc)})})})};
  await assert.rejects(eligibleMixedQuestionCatalog(huge,input,{},1000,f.admissions),/supported bound/);
  const corrupt=structuredClone(base);const row=corrupt.find(r=>r.response_format==='free-response'),metadata=JSON.parse(row.metadata_json);metadata.idea='invented-idea';row.metadata_json=JSON.stringify(metadata);
  await assert.rejects(eligibleMixedQuestionCatalog({prepare:()=>({bind:()=>({all:async()=>({results:corrupt})})})},input,{},1000,f.admissions),/Unbound FR/);

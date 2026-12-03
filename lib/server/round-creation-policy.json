@@ -72,7 +72,7 @@
     "lib/replay/contracts.ts": "da899baf99e0c4383308f635012ab0986b471bdcff9b3d0144bea47c9f12b097",
     "lib/replay/engine.ts": "0c95bb15da5b36b9c0799b9a1b0c7e43dca44da2fd044d7689a832362ad1aa6c",
     "lib/round-question-config.mjs": "7e766f0bf9088e4894b21ecbc67afdfc5d2e5e1f509a9f0de81f5adcbaae3f0e",
-    "lib/server/authorization-catalog.mjs": "3a965cd80bb31564d1de6e473c3af51d66b11cae8c7de210a632419661c0243c",
+    "lib/server/authorization-catalog.mjs": "d9a0b9b58f1651c5adf16508e489a7d06905a38b79d38f2ab4193f29d1afea83",
     "lib/server/bank-pilot-plan.mjs": "32fa4db4d3a2a74fb5e47b84b5e307ff5c341ae76929c65c126b0ded49c0d537",
     "lib/server/bank-pilot.mjs": "0946c643c018146e203b6b35704cbf621042d3152189cc10cc30d51614e34aee",
     "lib/server/bank-selection.ts": "d8755234ec9a11ca8efe8af7b81b961d0f8ef248bef3a9c16e460be39b9a0879",
@@ -88,7 +88,7 @@
     "lib/server/free-response-actions.ts": "c7bcd529fd6c596a1b752eacadf434269eed4435bded8aca60da64191125aa7b",
     "lib/server/free-response-admissions.json": "3f58ab56ba23906034c9ac38b77c12114caffd50937eee7d332d8a2d50d1bd0b",
     "lib/server/free-response-catalog-cells.json": "13490283845d58b1b14131973c293deb72a29cd2e40def9eba1341603fb6aac3",
-    "lib/server/free-response-eligibility.mjs": "61a716f0a6579ee89bb557d789719dcdcc3fa7a61a808d468653baf04262d3b5",
+    "lib/server/free-response-eligibility.mjs": "aa7b5df425d2e796339d4657b7067161d3a0af758899aa7ea4b5cfc9c5357e6a",
     "lib/server/free-response-questions.mjs": "2ba6ace89b491258e698894355fed6cbf7a8289f6b751fe656cac4a085369606",
     "lib/server/free-response-selection.mjs": "3d49395afa8d5bb6f658dc41e63b78563d6c5d31a0bed734f7c736d819a3f19f",
     "lib/server/game-api.ts": "4ba89de6135589bd9b62125a88f3d364fc9a93eaeea274bc615b8b7de585b637",
@@ -101,7 +101,7 @@
     "lib/server/legacy-eligibility.json": "e28489815f5c25a147c608960891cc6de6b1c96ca253fd1ad87f9cbc2266639a",
     "lib/server/legacy-selection.mjs": "623db4fb42ae40c08d4d75ab7d9797f6ee6ec94b013583e9b1c1985f2478948f",
     "lib/server/mixed-catalog-scope.mjs": "e9577a3d54db340afad67b5f7c433773cd3c1bcb55f3d1fe606f532cfbfb9cfc",
-    "lib/server/mixed-question-catalog.mjs": "879ca1aa914aea71e171391ef7fb4bac65b98c7944ddf86d66ac0e4d85b32fcd",
+    "lib/server/mixed-question-catalog.mjs": "5896dec6b16b0bc016c3ea0ac94a341e657c06e8f55de86e7e04f5227c4b60a8",
     "lib/server/mixed-question-selection.mjs": "a95788043d6ceae434e14a8dcb924920876b18487b0d843e778399a57f790c5f",
     "lib/server/prepared-authorization.mjs": "0e144d2d3adbd9d73ed6532048e924c76c22a7790d102bf8d4328e39d048992b",
     "lib/server/public-profile-projection.ts": "2ab2b1f529c58ca9bef02d27f6d761f12d9705bbb478027071faa91a522df769",
@@ -142,5 +142,5 @@
     "scripts/milestone4/round-control.mjs": "32bc466fb20f084731eed01147e3b0691caa04eccd9c35fd75ba13d85f8bb956",
     "scripts/run-framework.mjs": "43930b107bf8e58eff178f496e93389427544aa58536e7ff81caa887cfb22a06"
   },
-  "digest": "05f63a9743b60ec9c7f84cb388eeb9ac62f44dd138ec2fa53793d36a33846288"
+  "digest": "8a6797523e5771423c4b0c24dd704f1f89604434b73c3b4d12594a386db6e00e"
 }
