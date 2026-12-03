@@ -20,5 +20,8 @@ declare namespace Cloudflare {
     CONTENT_RELEASE_PUBLIC_KEY?: string;
     CONTENT_RELEASE_EXPIRES_AT?: string;
     CONTENT_RELEASE_ALLOWANCE?: string;
+    MAINTENANCE_PLAN_SHA256?: string;
+    MAINTENANCE_PUBLIC_KEY?: string;
+    MAINTENANCE_EXPIRES_AT?: string;
   }
 }

@@ -1,3 +1,4 @@
+import {permitsFreshPreparation,savedActivationControl} from './maintenance-intake.mjs';
 // Private preparation lifecycle. Activation must additionally obtain and bind
 // a current D1 authorization and commit the game/replay in one transaction.
 // This service is not exposed by runtime-api until that protocol is complete.
@@ -138,7 +139,7 @@ async function checkedActive(identity:RoundIdentity,intent:Data|null,game:Data|n
   return {id:identity.id,...playerView(game as GameSession,identity.uid)};
 }
 
-export function createRoundIntents(store:Store,now:()=>number=Date.now){
+export function createRoundIntents(store:Store,now:()=>number=Date.now,bridge:unknown=null){
   const time=()=>{const at=now();check(clock(at)&&at+RESERVATION_LIFETIMES.prepared<=8640000000000000,'Invalid round clock.');return at;};
   const paths=(identity:RoundIdentity)=>({intent:`roundIntents/${identity.id}`,set:`questionSets/${identity.id}`,history:`bankRecent/${identity.uid}`});
 
@@ -192,7 +193,7 @@ export function createRoundIntents(store:Store,now:()=>number=Date.now){
       }
       check(!saved,'This round identifier is already in use.','ROUND_STATE_UNAVAILABLE',409);
       const control=creationControl(rawControl);
-      check(control.enabled,'Round creation is currently unavailable.','ROUND_CREATION_UNAVAILABLE',409);
+      check(permitsFreshPreparation(control,bridge),'Round creation is currently unavailable.','ROUND_CREATION_UNAVAILABLE',409);
       const recent=selectionHistorySnapshot(rawHistory||{});
       check(selectedFromHistory===await selectionHistoryToken(recent),'Your practice history changed while selecting questions. Please request a new round.','ROUND_HISTORY_CHANGED',409);
       const held=advance({...recent,...reserveQuestionSet(recent,identity.id,selected.questions,'prepared',at)});
@@ -233,7 +234,7 @@ export function createRoundIntents(store:Store,now:()=>number=Date.now){
       const intent=readIntent(raw,identity),at=time();
       check(intent?.state==='PREPARED'&&intent.expiresAt>at,'This round is no longer prepared. Resume it if active, or start a new round.','ROUND_NOT_PREPARED',409);
       check(at>=intent!.createdAt,'This round is temporarily unavailable. Please try again.','ROUND_CLOCK_UNAVAILABLE',409);
-      const current=intent!,set=await checkedPreparation(identity,current,saved),control=creationControl(rawControl);
+      const current=intent!,set=await checkedPreparation(identity,current,saved),control=creationControl(savedActivationControl(rawControl,bridge,set.policy));
       check(control.enabled&&control.version===current.controlVersion,'Round creation changed while preparing this round. Please start again.','ROUND_CREATION_CHANGED',409);
       const recent=selectionHistorySnapshot(rawHistory||{}),state=checkedHolds(identity,current,set,recent,at);
       // Detect an actual late display/other hold overlapping this preparation;
@@ -287,7 +288,7 @@ export function createRoundIntents(store:Store,now:()=>number=Date.now){
       check(at>=intent!.createdAt&&at>=receivedAt,'This round is temporarily unavailable. Please try again.','ROUND_CLOCK_UNAVAILABLE',409);
       check(!publicGame&&!content&&!manifest&&!firstChunk,'This round already has saved gameplay data.','ROUND_STATE_UNAVAILABLE',409);
       check(profile&&profile.uid===identity.uid,'Your player profile is unavailable.','ROUND_STATE_UNAVAILABLE',409);
-      const current=intent!,set=await checkedPreparation(identity,current,saved),control=creationControl(rawControl);
+      const current=intent!,set=await checkedPreparation(identity,current,saved),control=creationControl(savedActivationControl(rawControl,bridge,set.policy));
       check(control.enabled&&control.version===current.controlVersion,'Round creation changed while preparing this round. Please start again.','ROUND_CREATION_CHANGED',409);
       const receipt=await verifyAuthorizationReceipt(receiptInput,fixedAuthorization(identity,current,set.policy));
       check(receipt,'An exact round authorization is required.','ROUND_AUTHORIZATION_REQUIRED',409);

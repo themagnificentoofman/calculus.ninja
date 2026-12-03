@@ -95,7 +95,7 @@ export function competitiveRoomOptions(mode:GameMode,input:Data) {
     throw new GameError('Choose supported room settings.');
   return {visibility:input.visibility??'private',...settingsFor(mode,input)};
 }
-export function createServerGames(store: Store, now: () => number = Date.now, fencedCompetition = false) {
+export function createServerGames(store: Store, now: () => number = Date.now, fencedCompetition = false, bridge:unknown = null) {
   async function profile(uid: string, claims: Data, patch: Data = {}) {
     return store.transaction(async tx => {
       const existing = await tx.get(`users/${uid}`);
@@ -143,7 +143,7 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
       }
       if ((fencedCompetition || catalogWindow !== undefined) && (mode === 'pvp' || mode === 'multiplayer')) {
         if (!created) throw new CompetitiveHoldError('Please start a new room.');
-        await requireCompetitiveWindow(tx, catalogWindow, difficulty);
+        await requireCompetitiveWindow(tx, catalogWindow, difficulty, bridge, true);
       }
       const creationControl=['test','rapid'].includes(mode)?await tx.get('roundCreation/control'):null;
       if (free && existing) return recoverIssued(existing);
@@ -201,7 +201,7 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
       if(Object.hasOwn(set,'competitiveCreation') && (!['pvp','multiplayer'].includes(mode)||!knownCompetitiveRecord(set.competitiveCreation)||set.competitiveCreation.id!==id))throw new CompetitiveHoldError('This private set is unavailable.');
       if ((mode === 'pvp' || mode === 'multiplayer') && (fencedCompetition || set.competitiveCreation?.version === 3)) {
         if (set.competitiveCreation?.version !== 3) throw new CompetitiveHoldError('Please start a new room.');
-        await requireCompetitiveWindow(tx, set.competitiveCreation.catalogWindow, set.difficulty);
+        await requireCompetitiveWindow(tx, set.competitiveCreation.catalogWindow, set.difficulty, bridge);
       }
       const room=set.competitiveCreation?await roomFromSet(set,uid,await tx.get('bankRecent/'+uid)||{},now()):null;
       const configuration = settingsFor(mode, input), solo = mode === 'test' || mode === 'rapid', startTime = now() + (mode === 'rapid' ? 3000 : 0);
@@ -252,7 +252,7 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
       if (game.status === 'waiting' && competitive(game) && (fencedCompetition || game.competitiveRoom?.version === 3) &&
           ((action === 'join' && joining) || (action === 'start' && uid === game.players[0] && game.mode === 'multiplayer'))) {
         if (game.competitiveRoom?.version !== 3) throw new CompetitiveHoldError('Please start a new room.');
-        await requireCompetitiveWindow(tx, game.competitiveRoom.catalogWindow, game.difficulty!);
+        await requireCompetitiveWindow(tx, game.competitiveRoom.catalogWindow, game.difficulty!, bridge);
       }
       const holds=await planCompetitive(tx,id,before,game,pruned.removed,action,uid,input,time);
       if (pruned.changed && (game.status === 'cancelled' || !joining && !game.players.includes(uid))) {

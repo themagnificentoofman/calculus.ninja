@@ -9,6 +9,7 @@ import {createServerGames} from '../lib/server/game-engine.ts';
 import {ROUND_CREATION_CONTROL} from '../lib/server/round-intents.ts';
 import {selectMixedQuestions} from '../lib/server/mixed-question-selection.mjs';
 import {frDigest} from '../lib/bank/free-response-record.mjs';
+import {pausedPreparationControl} from '../lib/server/maintenance-intake.mjs';
 import admissions from '../lib/server/free-response-admissions.json' with {type:'json'};
 const request={mode:'test',category:'differentiation',difficulty:'medium',count:1};
 async function setup(){
@@ -23,8 +24,8 @@ async function setup(){
  const docs=new Map([[ROUND_CREATION_CONTROL,{enabled:true,version:3}]]);let tail=Promise.resolve(),writes=0,loseStoreAck=false;
  const store={get:async p=>structuredClone(docs.get(p)||null),find:async()=>[],transaction:async fn=>{const prev=tail;let release;tail=new Promise(r=>release=r);await prev;try{const pending=new Map(),result=await fn({get:async p=>{assert.equal(pending.size,0);return store.get(p);},set:(p,v)=>pending.set(p,structuredClone(v)),delete:p=>pending.set(p,null)});for(const[p,v]of pending){v===null?docs.delete(p):docs.set(p,v);writes++;}if(loseStoreAck&&pending.size){loseStoreAck=false;throw Error('Lost store acknowledgement');}return result;}finally{release();}}};
  const games=createServerGames(store,()=>now);await games.profile('alice',{});
- const service=createRoundCreation({store,database:db,now:()=>now,takeSelectionQuota:async()=>{quotaCalls++;return allowQuota;},policyFor:async()=>{if(!policyAvailable)throw Error('Policy unavailable');return policy;},select:async(...args)=>{const selected=await selectMixedQuestions(...args);await afterSelect();return selected;}});
- return {sql,db,docs,store,games,service,policy,counts:()=>({queries,quotaCalls,writes}),advance:ms=>now+=ms,quota:value=>allowQuota=value,policyAvailable:value=>policyAvailable=value,loseTicket:()=>loseTicket=true,loseStore:()=>loseStoreAck=true,beforeTicket:fn=>beforeTicket=fn,afterSelect:fn=>afterSelect=fn,close:()=>sql.close()};
+ const makeService=(bridge=null,currentPolicy=policy)=>createRoundCreation({store,database:db,now:()=>now,bridge,takeSelectionQuota:async()=>{quotaCalls++;return allowQuota;},policyFor:async()=>{if(!policyAvailable)throw Error('Policy unavailable');return currentPolicy;},select:async(...args)=>{const selected=await selectMixedQuestions(...args);await afterSelect();return selected;}});
+ return {sql,db,docs,store,games,service:makeService(),makeService,policy,counts:()=>({queries,quotaCalls,writes}),advance:ms=>now+=ms,quota:value=>allowQuota=value,policyAvailable:value=>policyAvailable=value,loseTicket:()=>loseTicket=true,loseStore:()=>loseStoreAck=true,beforeTicket:fn=>beforeTicket=fn,afterSelect:fn=>afterSelect=fn,close:()=>sql.close()};
 }
 test('private workflow connects real selection, D1 receipt and atomic game activation with opaque preparation',async()=>{
  const f=await setup();try{
@@ -85,4 +86,79 @@ test('cancellation wins against an in-flight selection and current gates reject 
   await assert.rejects(f.service.prepare('alice','gated_action',request),e=>e.code==='ROUND_CREATION_UNAVAILABLE');assert.equal(f.counts().queries,queries);
   await assert.rejects(f.service.prepare('alice','competitive_action',{...request,mode:'pvp'}),e=>e.code==='ROUND_TYPE_UNAVAILABLE');
  }finally{f.close();}
+});
+
+test('a maintenance pause drains an already-prepared round under its original policy',async t=>{
+ const f=await setup();t.after(f.close);
+ const bridge={releaseId:'a'.repeat(64),controlVersion:3,predecessorPolicyHash:f.policy.selectionPolicyHash,registryHash:f.policy.registryHash};
+ const successor={...f.policy,selectionPolicyHash:'b'.repeat(64)};
+ const prepared=await f.service.prepare('alice','pre_pause_action',request);
+ const priorSet=structuredClone(f.docs.get('questionSets/'+prepared.questionSetId));
+ const draining=f.makeService(bridge,successor);
+ f.docs.set(ROUND_CREATION_CONTROL,pausedPreparationControl(bridge));
+
+ const before=f.counts();
+ for(const workflow of [f.service,draining]){
+  await assert.rejects(workflow.prepare('alice','fresh_after_pause',request),e=>e.code==='ROUND_CREATION_UNAVAILABLE');
+  assert.deepEqual(await workflow.prepare('alice','pre_pause_action',request),prepared);
+ }
+ assert.deepEqual(f.counts(),before);
+ assert.deepEqual(f.docs.get('questionSets/'+prepared.questionSetId),priorSet);
+ await assert.rejects(f.service.activate('alice','pre_pause_action',request),e=>e.code==='ROUND_CREATION_UNAVAILABLE');
+ f.docs.set(ROUND_CREATION_CONTROL,{enabled:false,version:3});
+ await assert.rejects(draining.activate('alice','pre_pause_action',request),e=>e.code==='ROUND_CREATION_CHANGED');
+ f.docs.set(ROUND_CREATION_CONTROL,pausedPreparationControl(bridge));
+
+ const active=await draining.activate('alice','pre_pause_action',request);
+ assert.equal(active.id,prepared.questionSetId);
+ const authorized=f.docs.get('roundActivations/'+active.id);
+ assert.equal(authorized.policy.selectionPolicyHash,bridge.predecessorPolicyHash);
+ assert.equal(authorized.policy.registryHash,bridge.registryHash);
+ const after=f.counts();
+ f.docs.set(ROUND_CREATION_CONTROL,{enabled:false,version:4});
+ assert.deepEqual(await draining.activate('alice','pre_pause_action',request),active);
+ assert.deepEqual(f.counts(),after);
+});
+
+test('a selection started before the pause cannot commit a new reservation after the fence',async t=>{
+ const f=await setup();t.after(f.close);
+ const bridge={releaseId:'a'.repeat(64),controlVersion:3,predecessorPolicyHash:f.policy.selectionPolicyHash,registryHash:f.policy.registryHash};
+ const before=f.counts();
+ f.afterSelect(()=>{f.docs.set(ROUND_CREATION_CONTROL,pausedPreparationControl(bridge));});
+ await assert.rejects(f.service.prepare('alice','straddles_pause',request),e=>e.code==='ROUND_CREATION_UNAVAILABLE');
+ assert.equal(f.counts().quotaCalls,before.quotaCalls+1);
+ assert(f.counts().queries>before.queries);
+ assert.equal(f.counts().writes,before.writes);
+ assert.equal([...f.docs.keys()].some(path=>path.startsWith('roundIntents/')||path.startsWith('questionSets/')),false);
+});
+
+test('a maintenance bridge preserves the original expiration deadline',async t=>{
+ const f=await setup();t.after(f.close);
+ const bridge={releaseId:'a'.repeat(64),controlVersion:3,predecessorPolicyHash:f.policy.selectionPolicyHash,registryHash:f.policy.registryHash};
+ const prior=await f.service.prepare('alice','expires_in_pause',request);
+ f.docs.set(ROUND_CREATION_CONTROL,pausedPreparationControl(bridge));
+ f.advance(30*60_000);
+ const draining=f.makeService(bridge);
+ assert.equal((await draining.prepare('alice','expires_in_pause',request)).status,'EXPIRED');
+ assert.equal(f.docs.has('questionSets/'+prior.questionSetId),false);
+ await assert.rejects(draining.activate('alice','expires_in_pause',request),e=>e.code==='ROUND_NOT_PREPARED');
+ assert.equal(f.sql.prepare('SELECT count(*) AS n FROM round_authorizations').get().n,0);
+});
+
+test('a recovered D1 ticket can activate through a pause only under its original policy and registry',async t=>{
+ const f=await setup();t.after(f.close);
+ const prepared=await f.service.prepare('alice','lost_before_pause',request);
+ f.loseTicket();
+ await assert.rejects(f.service.activate('alice','lost_before_pause',request),/Lost ticket/);
+ const quota=f.counts().quotaCalls;
+ const bridge={releaseId:'a'.repeat(64),controlVersion:3,predecessorPolicyHash:f.policy.selectionPolicyHash,registryHash:f.policy.registryHash};
+ for(const wrong of [{...bridge,registryHash:'1'.repeat(64)},{...bridge,predecessorPolicyHash:'2'.repeat(64)}]){
+  f.docs.set(ROUND_CREATION_CONTROL,pausedPreparationControl(wrong));
+  await assert.rejects(f.makeService(wrong).activate('alice','lost_before_pause',request),e=>e.code==='ROUND_CREATION_UNAVAILABLE');
+  assert.equal(f.docs.has('gameSecrets/'+prepared.questionSetId),false);
+ }
+ f.docs.set(ROUND_CREATION_CONTROL,pausedPreparationControl(bridge));
+ assert.equal((await f.makeService(bridge).activate('alice','lost_before_pause',request)).id,prepared.questionSetId);
+ assert.equal(f.counts().quotaCalls,quota);
+ assert.equal(f.sql.prepare('SELECT count(*) n FROM round_authorizations').get().n,1);
 });

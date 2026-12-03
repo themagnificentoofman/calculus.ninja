@@ -1,4 +1,6 @@
 import { importPKCS8, SignJWT } from 'jose';
+import {maintenanceProbePipeline} from './maintenance-probe.mjs';
+import {boundedBody} from './bank-pilot.mjs';
 
 export type Data = Record<string, any>;
 export interface Transaction { get(path: string): Promise<Data | null>; set(path: string, data: Data): void; delete(path: string): void }
@@ -47,13 +49,29 @@ export function decode(value: any): any {
 }
 // HTTP transactions work in Workers without raw TCP or a browser Firebase session.
 // The emulator URL is injected by isolated tests only; production always uses Google.
-export function firestoreStore(projectId: string, databaseId: string, token: () => Promise<string>, origin = 'https://firestore.googleapis.com'): Store {
+export type FirestoreRequestMeter = (usage: { documentReads: number; writeAttempts: number; transactionStarts: number }) => void;
+export function firestoreStore(projectId: string, databaseId: string, token: () => Promise<string>, origin = 'https://firestore.googleapis.com', beforeRequest?: FirestoreRequestMeter, maintenanceIndexes?: Partial<Record<'roundIntents' | 'questionSets', string>>): Store {
   const root = `projects/${projectId}/databases/${databaseId}/documents`;
   const pathName = (path: string) => { if (!/^[a-zA-Z0-9_/-]+$/.test(path) || path.includes('//') || path.startsWith('/')) throw new Error('Invalid document path.'); return `${root}/${path}`; };
-  async function request(suffix: string, body?: any, allowMissing = false) {
-    const response = await fetch(`${origin}/v1/${root}${suffix}`, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${await token()}`, 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(15000) });
+  async function request(suffix: string, body?: any, allowMissing = false, queryReads = 0) {
+    const accessToken = await token();
+    if (beforeRequest && suffix !== ':rollback') {
+      // A rollback only releases a transaction, including after a meter closes.
+      // Count at dispatch, including transaction retries and missing reads.
+      // Maintenance existence probes reserve one document regardless of outcome.
+      beforeRequest({
+        documentReads: body === undefined ? 1 : suffix === ':batchGet' ? body.documents.length : queryReads,
+        writeAttempts: suffix === ':commit' ? body.writes.length : 0,
+        transactionStarts: suffix === ':beginTransaction' ? 1 : 0
+      });
+    }
+    const response = await fetch(`${origin}/v1/${root}${suffix}`, { method: body === undefined ? 'GET' : 'POST', headers: { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }, ...(body === undefined ? {} : { body: JSON.stringify(body) }), signal: AbortSignal.timeout(15000) });
     if (allowMissing && response.status === 404) return null;
     if (!response.ok) throw new StoreError(response.status);
+    if (beforeRequest && suffix === ':executePipeline') {
+      const bytes = await boundedBody(response, 4096);
+      return JSON.parse(new TextDecoder('utf8', { fatal: true }).decode(bytes)) as Data;
+    }
     return response.json() as Promise<Data>;
   }
   const get = async (path: string, transaction?: string) => {
@@ -102,13 +120,37 @@ export function firestoreStore(projectId: string, databaseId: string, token: () 
     },
     async find(collection, filters, limit = 100) {
       if (!/^[a-zA-Z0-9_]+$/.test(collection)) throw new Error('Invalid collection.');
+      if (beforeRequest) {
+        const validClock = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+        const expiry = filters.at(-1);
+        const validExpiry = expiry?.[0] === 'expiresAt' && expiry[1] === 'GREATER_THAN';
+        const intent = collection === 'roundIntents' && filters.length === 2 && filters[0][0] === 'state' &&
+          filters[0][1] === 'EQUAL' && filters[0][2] === 'PREPARED' && validClock(expiry?.[2]);
+        const set = collection === 'questionSets' && filters.length === 1 && expiry?.[2] instanceof Date && validClock(expiry[2].getTime());
+        if (limit !== 1 || !validExpiry || (!intent && !set)) throw new Error('Unpriced maintenance query.');
+        const kind = intent ? 'roundIntents' : 'questionSets';
+        const pipeline = maintenanceProbePipeline(kind, maintenanceIndexes?.[kind], Number(expiry[2]));
+        const rows = await request(':executePipeline', { structuredPipeline: pipeline }, false, 1) as any;
+        if (!Array.isArray(rows) || !rows.length || rows.some(row => !row || typeof row !== 'object' ||
+          Object.keys(row).some(key => key !== 'results' && key !== 'executionTime') ||
+          (row.results !== undefined && !Array.isArray(row.results)))) throw new Error('Invalid maintenance query response.');
+        const results = rows.flatMap((row: Data) => row.results || []);
+        // Firestore supplies an execution timestamp for a query with no matches.
+        // A partial progress message on its own cannot establish an empty drain.
+        if (!results.length && !rows.some(row => typeof row.executionTime === 'string' &&
+          Number.isFinite(Date.parse(row.executionTime)))) throw new Error('Unconfirmed empty maintenance query.');
+        if (results.length > 1 || results.some((doc: Data) => doc.fields?.present?.booleanValue !== true ||
+          Object.keys(doc.fields).length !== 1)) throw new Error('Invalid maintenance query result.');
+        return results.map(() => ({ id: '', data: { present: true } }));
+      }
       const predicates = filters.map(([field, op, value]) => {
-        if (!/^[a-zA-Z0-9_]+$/.test(field) || !['ARRAY_CONTAINS', 'EQUAL', 'LESS_THAN_OR_EQUAL', 'IS_ABSENT'].includes(op)) throw new Error('Invalid query filter.');
+        if (!/^[a-zA-Z0-9_]+$/.test(field) || !['ARRAY_CONTAINS', 'EQUAL', 'LESS_THAN_OR_EQUAL', 'GREATER_THAN', 'IS_ABSENT'].includes(op)) throw new Error('Invalid query filter.');
         if (op === 'IS_ABSENT') return { functionValue: { name: 'is_absent', args: [{ fieldReferenceValue: field }] } };
-        return { functionValue: { name: op === 'ARRAY_CONTAINS' ? 'array_contains' : op === 'LESS_THAN_OR_EQUAL' ? 'less_than_or_equal' : 'equal', args: [{ fieldReferenceValue: field }, encode(value)] } };
+        return { functionValue: { name: op === 'ARRAY_CONTAINS' ? 'array_contains' : op === 'LESS_THAN_OR_EQUAL' ? 'less_than_or_equal' : op === 'GREATER_THAN' ? 'greater_than' : 'equal', args: [{ fieldReferenceValue: field }, encode(value)] } };
       });
-      const stages = [{ name: 'collection', args: [{ referenceValue: `/${collection}` }] },
-        ...(predicates.length ? [{ name: 'where', args: [{ functionValue: { name: 'and', args: predicates } }] }] : []),
+      const predicate = predicates.length === 1 ? predicates[0] : { functionValue: { name: 'and', args: predicates } };
+      const stages: Data[] = [{ name: 'collection', args: [{ referenceValue: `/${collection}` }] },
+        ...(predicates.length ? [{ name: 'where', args: [predicate] }] : []),
         { name: 'limit', args: [encode(Math.max(1, Math.min(1000, limit)))] }];
       const rows = await request(':executePipeline', { structuredPipeline: { pipeline: { stages } } }) as any;
       return rows.flatMap((row: any) => row.results || []).map((document: any) => {

@@ -115,7 +115,8 @@ test('distinct simultaneous starts conflict, and a current token cannot bypass a
  const s=await setup(),other=await roundIdentity('alice','operation_two',request),token=await s.token();
  const results=await Promise.allSettled([s.service.prepare(s.identity,selection(),token,policy),s.service.prepare(other,selection('second'),token,policy)]);
  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);assert.equal(results.find(r=>r.status==='rejected').reason.code,'ROUND_HISTORY_CHANGED');
- await assert.rejects(s.service.prepare(other,selection('second'),await s.token(),policy),/Finish or resume/);
+ const loser=results[0].status==='rejected'?s.identity:other;
+ await assert.rejects(s.service.prepare(loser,selection('another'),await s.token(),policy),/Finish or resume/);
 });
 test('cancellation and expiry retain terminal identities, release only preparation, and cannot refresh',async()=>{
  for(const expired of [false,true]){

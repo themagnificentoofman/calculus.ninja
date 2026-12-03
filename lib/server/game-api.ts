@@ -1,3 +1,4 @@
+import {permitsFreshPreparation} from './maintenance-intake.mjs';
 import type {selectCompetitiveQuestions} from './competitive-catalog.ts';
 import {competitiveIdentity,recoverSet,CompetitiveHoldError,cancelPrivate,preflightHost} from './competitive-lifecycle.ts';
 import {selectionHistoryToken,selectionHistorySnapshot} from './selection-history-token.mjs';
@@ -19,8 +20,8 @@ import {validQuestionMix,orderConfiguredQuestionsV2} from '../round-question-con
 const response = (body: unknown, status = 200) => Response.json(body, { status, headers: { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' } });
 const only = (body: Data, keys: string[]) => { if (!body || typeof body !== 'object' || Array.isArray(body) || Object.keys(body).some(k => !keys.includes(k))) throw new GameError('Unexpected request fields.'); };
 const modes = ['test', 'rapid', 'pvp', 'multiplayer'];
-export function createGameApi(deps: { store: Store; verify: (token: string) => Promise<Data>; select: (input: { category: string; difficulty: string; count: number; tag?: string; includeLegacy?: boolean }, recent: RecentProblems) => Promise<{ questions: GameQuestion[]; relaxation: RoundSnapshot['relaxation']; diagnostics?: SelectionDiagnostics }>; selectFreeResponse?: (input:{category:string;difficulty:string;count:number;tag?:string;includeLegacy?:boolean},recent:RecentProblems)=>Promise<{questions:GameQuestion[];relaxation:RoundSnapshot['relaxation'];diagnostics?:SelectionDiagnostics}>; selectMixed?: (input:{category:string;difficulty:string;count:number;tag?:string;includeLegacy?:boolean;questionMix:{multipleChoice:number;freeResponse:number;order:string}},recent:RecentProblems)=>Promise<{questions:GameQuestion[];relaxation:RoundSnapshot['relaxation'];diagnostics?:SelectionDiagnostics}>; freeResponseEnabled?:boolean; compactCompetitiveBank?:true; selectCompetitive?:(input:Parameters<typeof selectCompetitiveQuestions>[1])=>ReturnType<typeof selectCompetitiveQuestions>; checkPlayable?: (questions: GameQuestion[]) => Promise<void>; quota: (uid: string) => Promise<boolean>; mutationQuota?: (uid: string) => Promise<boolean>; now?: () => number }) {
-  const games = createServerGames(deps.store, deps.now, !!deps.selectCompetitive);
+export function createGameApi(deps: { store: Store; bridge?:unknown; verify: (token: string) => Promise<Data>; select: (input: { category: string; difficulty: string; count: number; tag?: string; includeLegacy?: boolean }, recent: RecentProblems) => Promise<{ questions: GameQuestion[]; relaxation: RoundSnapshot['relaxation']; diagnostics?: SelectionDiagnostics }>; selectFreeResponse?: (input:{category:string;difficulty:string;count:number;tag?:string;includeLegacy?:boolean},recent:RecentProblems)=>Promise<{questions:GameQuestion[];relaxation:RoundSnapshot['relaxation'];diagnostics?:SelectionDiagnostics}>; selectMixed?: (input:{category:string;difficulty:string;count:number;tag?:string;includeLegacy?:boolean;questionMix:{multipleChoice:number;freeResponse:number;order:string}},recent:RecentProblems)=>Promise<{questions:GameQuestion[];relaxation:RoundSnapshot['relaxation'];diagnostics?:SelectionDiagnostics}>; freeResponseEnabled?:boolean; compactCompetitiveBank?:true; selectCompetitive?:(input:Parameters<typeof selectCompetitiveQuestions>[1])=>ReturnType<typeof selectCompetitiveQuestions>; checkPlayable?: (questions: GameQuestion[]) => Promise<void>; quota: (uid: string) => Promise<boolean>; mutationQuota?: (uid: string) => Promise<boolean>; now?: () => number }) {
+  const games = createServerGames(deps.store, deps.now, !!deps.selectCompetitive, deps.bridge);
   return async (resource: 'games' | 'profile' | 'questions' | 'social', request: Request) => {
     if (request.method !== 'POST') return response({ error: 'Use POST.' }, 405);
     const origin = request.headers.get('origin');
@@ -59,6 +60,9 @@ export function createGameApi(deps: { store: Store; verify: (token: string) => P
         if(identity&&body.operation==='cancel')return response(await cancelPrivate(deps.store,uid,identity,{...input,mode:body.mode},(deps.now??Date.now)()));
         if(identity){const prior=recoverSet(await deps.store.get('questionSets/'+identity.id),identity);if(prior)return response(prior);}
         try {
+        if (identity && deps.selectCompetitive && !permitsFreshPreparation(await deps.store.get('roundCreation/control'), deps.bridge)) {
+          throw new CompetitiveHoldError('The problem catalog changed or is unavailable. Please start a new room.');
+        }
         const hostHistory=identity?(await deps.store.get('bankRecent/'+uid)||{}):null;
         if(hostHistory)preflightHost(hostHistory,input.count,(deps.now??Date.now)());
         if (!await deps.quota(uid)) throw new GameError('Question selection limit reached. Please try again later.', 429);
