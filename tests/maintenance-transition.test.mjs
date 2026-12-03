@@ -267,7 +267,7 @@ test('retirement binds exact source slots, survives a lost acknowledgement and s
     contentHash:hash(String(n)),poolId:1,slot:n-1}));
   const f=await fixture(t,members);
   const retirement={reviewHash:hash('a'),members:members.slice(0,2)};
-  const bound={...plan,steps:{replace:{reconciliationLimits:emptyUsage()}},transition:{...plan.transition,retirement}};
+  const bound={...plan,steps:{replace:{limits:{rowsWritten:6},reconciliationLimits:emptyUsage()}},transition:{...plan.transition,retirement}};
   const run=(action,overrides={})=>f.run(action,{plan:bound,...overrides});
   await run('pause');
   const clock=await run('start-drain');
@@ -327,10 +327,10 @@ test('D1 reserves all batch statements before dispatch and keeps the reservation
 
 
 test('the signed retirement inventory bounds exact identities and refuses duplicate members',()=>{
-  const members=Array.from({length:19},(_,i)=>({id:'cn_'+String(i).padStart(20,'0'),revision:1,
+  const members=Array.from({length:33},(_,i)=>({id:'cn_'+String(i).padStart(20,'0'),revision:1,
     contentHash:createHash('sha256').update(String(i)).digest('hex'),poolId:1,slot:i}));
-  assert.doesNotThrow(()=>validateRetirement({reviewHash:hash('a'),members:members.slice(0,18)}));
-  for (const bad of [members,[],[members[0],members[0]],[{...members[0],poolId:0}]]) {
-    assert.throws(()=>validateRetirement({reviewHash:hash('a'),members:bad}));
+  assert.doesNotThrow(()=>validateRetirement({reviewHash:hash('a'),members:members.slice(0,26)},30));
+  for (const bad of [members,members.slice(0,27),[],[members[0],members[0]],[{...members[0],poolId:0}]]) {
+    assert.throws(()=>validateRetirement({reviewHash:hash('a'),members:bad},30));
   }
 });
