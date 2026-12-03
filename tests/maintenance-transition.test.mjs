@@ -21,12 +21,25 @@ const plan = {endsAt:Date.now()+24*60*60_000,siteProjectId:catalog.projectId,rel
     bundleId:catalog.bundleId,finalSequence:4,catalogRelease:catalog.release}};
 const event = name => 'roundMaintenanceEvents/'+bridge.releaseId+'-'+name;
 
-async function fixture(t) {
+async function fixture(t, members = []) {
   const sql = new DatabaseSync(':memory:');
   t.after(()=>sql.close());
   const migrations = new URL('../drizzle/',import.meta.url);
   for (const name of readdirSync(migrations).filter(s=>s.endsWith('.sql')).sort()) {
-    if(name.startsWith('0010')) sql.prepare("INSERT INTO cbank_config(key,value) VALUES('active_release',?)").run(catalog.release);
+    if(name.startsWith('0010')) {
+      sql.prepare("INSERT INTO cbank_config(key,value) VALUES('active_release',?)").run(catalog.release);
+      if (members.length) {
+        sql.prepare("INSERT INTO cbank_releases VALUES(?,'{}',?,'published')").run(catalog.release,members.length);
+        sql.prepare("INSERT INTO cbank_shared VALUES(1,zeroblob(32),'{}')").run();
+        sql.prepare("INSERT INTO cbank_pools VALUES(1,?,'series','easy','*','series-family',?)").run(catalog.release,members.length);
+        for (const [index,member] of members.entries()) {
+          const ref=index+1;
+          sql.prepare("INSERT INTO cbank_problems VALUES(?,?,?,unhex(?),zeroblob(32),1,X'01')").run(ref,member.id,member.revision,member.contentHash);
+          sql.prepare("INSERT INTO cbank_publication VALUES(?,'approved',NULL)").run(ref);
+          sql.prepare('INSERT INTO cbank_slots VALUES(1,?,?)').run(member.slot,ref);
+        }
+      }
+    }
     sql.exec(readFileSync(new URL(name,migrations),'utf8'));
   }
   sql.prepare('INSERT INTO cbank_delta_ledger(bundle_id,measured_reads,measured_writes,database_bytes,next_sequence,verified,activated,updated_at) VALUES(?,0,0,0,4,1,1,?)')
@@ -245,4 +258,66 @@ test('both drain indexes must qualify before pausing and remain pinned through t
   }
   f.indexes(indexPair);
   assert.equal((await f.run('disable')).catalog.enabled,false);
+});
+
+
+test('retirement binds exact source slots, survives a lost acknowledgement and stays in force through fallback', async t => {
+  const members = [1,2,3].map(n=>({id:'cn_'+String(n).padStart(20,'0'),revision:1,
+    contentHash:hash(String(n)),poolId:1,slot:n-1}));
+  const f=await fixture(t,members);
+  const retirement={reviewHash:hash('a'),members:members.slice(0,2)};
+  const bound={...plan,transition:{...plan.transition,retirement}};
+  const run=(action,overrides={})=>f.run(action,{plan:bound,...overrides});
+  await run('pause');
+  const clock=await run('start-drain');
+  f.sqlClock(clock.minimumEnd+1);
+  await run('disable');
+  const states=()=>f.sql.prepare('SELECT state FROM cbank_publication ORDER BY problem_ref').all().map(r=>r.state);
+  const payloads=()=>f.sql.prepare('SELECT hex(payload_gzip) AS p,hex(content_hash) AS h FROM cbank_problems ORDER BY problem_ref').all();
+  const originals=payloads();
+  const bad={...retirement,members:[members[0],{...members[1],contentHash:hash('c')}]};
+  await assert.rejects(run('replace',{plan:{...bound,transition:{...bound.transition,retirement:bad}}}));
+  assert.deepEqual(states(),['approved','approved','approved']);
+  await assert.rejects(run('enable'));
+  const saved=f.db.batch;
+  let calls=0;
+  const batch=async handles=>{
+    calls++;
+    f.sql.exec('BEGIN');
+    try { const results=await saved(handles);f.sql.exec('COMMIT');return results; }
+    catch(error){f.sql.exec('ROLLBACK');throw error;}
+  };
+  const lost={...f.db,batch:async h=>{await batch(h);throw Error('lost batch response');}};
+  await assert.rejects(run('replace',{db:lost}),/lost batch response/);
+  const held=await run('replace');
+  assert.deepEqual(held,await run('replace'));
+  assert.equal(calls,1);
+  assert.equal(held.catalog.epoch,plan.transition.epoch+3);
+  assert.deepEqual(states(),['retired','retired','approved']);
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM round_catalog_mutations').get().n,1);
+  await assert.rejects(run('enable',{plan:{...bound,transition:{...bound.transition,retirement:{...retirement,reviewHash:hash('b')}}}}));
+  assert.equal((await run('enable')).catalog.epoch,plan.transition.epoch+4);
+  assert.equal((await run('fallback')).catalog.epoch,plan.transition.epoch+5);
+  assert.deepEqual(states(),['retired','retired','approved']);
+  assert.deepEqual(payloads(),originals);
+  await assert.rejects(run('enable'));
+});
+
+test('D1 reserves all batch statements before dispatch and keeps the reservation when a response is incomplete',async()=>{
+  const key=s=>createHash('sha256').update(s).digest('hex');
+  const sqlBounds={[key('read')]:{rowsRead:1,rowsWritten:0},[key('write')]:{rowsRead:1,rowsWritten:1}};
+  let captured=0;
+  const result=(reads,writes)=>({success:true,meta:{rows_read:reads,rows_written:writes,size_after:100}});
+  const binding={prepare(s){return {all:async()=>result(1,Number(s==='write'))};},
+    async batch(){captured++;return [result(1,1)];}};
+  const meter=maintenanceMeter({limits:{...emptyUsage(),rowsRead:8,rowsWritten:2},sqlBounds,maxDatabaseBytes:110,deadline:Date.now()+10000});
+  const db=meter.database(binding);
+  await assert.rejects(db.batch([db.prepare('write')]),/Inspect D1/);
+  await db.prepare('read').all();
+  await assert.rejects(db.batch([db.prepare('write'),db.prepare('unpriced')]),/Unpriced/);
+  assert.equal(captured,0);
+  await assert.rejects(db.batch([db.prepare('write'),db.prepare('write')]),/Missing D1/);
+  const r=meter.report();assert.equal(captured,1);assert.equal(r.attempted.rowsWritten,2);
+  assert.equal(r.measured.rowsWritten,0);assert.equal(r.outstanding,1);assert(r.halted);
+  await assert.rejects(db.prepare('read').all(),/closed/);
 });
