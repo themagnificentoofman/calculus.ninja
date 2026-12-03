@@ -5,6 +5,7 @@ import test from 'node:test';
 import {sqliteD1} from '../scripts/bank/sqlite-d1.mjs';
 import {applyRoundControl,inspectRoundControl} from '../scripts/milestone4/round-control.mjs';
 import {maintenanceClockSQL,maintenanceTransition} from '../lib/server/maintenance-transition.mjs';
+import {validateRetirement} from '../lib/server/maintenance-retirement.mjs';
 import {pausedPreparationControl} from '../lib/server/maintenance-intake.mjs';
 import {emptyUsage,maintenanceMeter} from '../lib/server/maintenance-meter.mjs';
 import {createHash} from 'node:crypto';
@@ -266,7 +267,7 @@ test('retirement binds exact source slots, survives a lost acknowledgement and s
     contentHash:hash(String(n)),poolId:1,slot:n-1}));
   const f=await fixture(t,members);
   const retirement={reviewHash:hash('a'),members:members.slice(0,2)};
-  const bound={...plan,transition:{...plan.transition,retirement}};
+  const bound={...plan,steps:{replace:{reconciliationLimits:emptyUsage()}},transition:{...plan.transition,retirement}};
   const run=(action,overrides={})=>f.run(action,{plan:bound,...overrides});
   await run('pause');
   const clock=await run('start-drain');
@@ -279,6 +280,8 @@ test('retirement binds exact source slots, survives a lost acknowledgement and s
   await assert.rejects(run('replace',{plan:{...bound,transition:{...bound.transition,retirement:bad}}}));
   assert.deepEqual(states(),['approved','approved','approved']);
   await assert.rejects(run('enable'));
+  await assert.rejects(run('replace',{attempt:2}));
+  assert.deepEqual(states(),['approved','approved','approved']);
   const saved=f.db.batch;
   let calls=0;
   const batch=async handles=>{
@@ -289,8 +292,8 @@ test('retirement binds exact source slots, survives a lost acknowledgement and s
   };
   const lost={...f.db,batch:async h=>{await batch(h);throw Error('lost batch response');}};
   await assert.rejects(run('replace',{db:lost}),/lost batch response/);
-  const held=await run('replace');
-  assert.deepEqual(held,await run('replace'));
+  const held=await run('replace',{attempt:2});
+  assert.deepEqual(held,await run('replace',{attempt:2}));
   assert.equal(calls,1);
   assert.equal(held.catalog.epoch,plan.transition.epoch+3);
   assert.deepEqual(states(),['retired','retired','approved']);
@@ -320,4 +323,14 @@ test('D1 reserves all batch statements before dispatch and keeps the reservation
   const r=meter.report();assert.equal(captured,1);assert.equal(r.attempted.rowsWritten,2);
   assert.equal(r.measured.rowsWritten,0);assert.equal(r.outstanding,1);assert(r.halted);
   await assert.rejects(db.prepare('read').all(),/closed/);
+});
+
+
+test('the signed retirement inventory bounds exact identities and refuses duplicate members',()=>{
+  const members=Array.from({length:19},(_,i)=>({id:'cn_'+String(i).padStart(20,'0'),revision:1,
+    contentHash:createHash('sha256').update(String(i)).digest('hex'),poolId:1,slot:i}));
+  assert.doesNotThrow(()=>validateRetirement({reviewHash:hash('a'),members:members.slice(0,18)}));
+  for (const bad of [members,[],[members[0],members[0]],[{...members[0],poolId:0}]]) {
+    assert.throws(()=>validateRetirement({reviewHash:hash('a'),members:bad}));
+  }
 });
