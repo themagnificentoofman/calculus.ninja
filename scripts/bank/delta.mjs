@@ -34,6 +34,15 @@ export async function prepareDelta(manifestPath,baselinePath,directory){
  if(existsSync(directory))throw Error('Use a fresh output directory');
  const manifest=JSON.parse(readFileSync(manifestPath,'utf8')),artifact=resolve(dirname(manifestPath),manifest.artifact),text=readFileSync(artifact,'utf8');
  if(manifest.schemaVersion!==2||sha(text)!==manifest.artifactSha256||manifest.approvedCount<1)throw Error('Invalid delta manifest');
+ // Check the original read-only parent before running the mathematical verifier or creating a copy.
+ // Older compact databases get the empty inheritance table when openCompact migrates the copy.
+ const planning=new DatabaseSync(baselinePath,{readOnly:true});
+ try{
+  const active=planning.prepare("SELECT value FROM cbank_config WHERE key='active_release'").get();
+  const parent=planning.prepare('SELECT state FROM cbank_releases WHERE release_id=?').get(manifest.parentRelease);
+  if(active?.value!==manifest.parentRelease||parent?.state!=='published')throw Error('Baseline parent differs');
+  if(planning.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='cbank_release_sources'").get())flattenSources(planning,manifest.parentRelease);
+ }finally{planning.close();}
  const verified=spawnSync(resolve(root,'.bank-venv/bin/python'),[resolve(root,'scripts/bank/pipeline.py'),'--verify',artifact],{encoding:'utf8',maxBuffer:1024*1024});
  if(verified.status!==0)throw Error('Mathematical verification failed: '+verified.stderr);
  mkdirSync(directory,{recursive:true});

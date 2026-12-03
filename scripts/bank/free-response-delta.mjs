@@ -9,6 +9,7 @@ import {fileURLToPath} from 'node:url';
 import {canonical} from '../../lib/bank/compact-codec.mjs';
 import {frDigest} from '../../lib/bank/free-response-record.mjs';
 import {catalogWriterPlan} from '../../lib/server/catalog-writer.mjs';
+import {freeResponseEligibilityPolicy} from '../../lib/server/free-response-eligibility.mjs';
 import {boundedJsonSnapshot} from '../../lib/server/bounded-json-snapshot.mjs';
 
 import {m4ReleaseBudget,m4OperationAllowance} from '../../lib/server/content-release-budget.mjs';
@@ -61,7 +62,8 @@ export async function compileFreeResponseDelta(mcDirectory,mcBindingFile,physica
  assert.equal(guard.cacheKey,combined.cacheKey);
  assert(guard.allCombinedFRTablesEqualGuardedSource&&guard.allIDRecordReviewAndIndexHashesMatch);
  assert.equal(fileHash(physicalFile),combined.cacheFiles['catalog.sqlite']);
- assert.equal(guard.prepared,Object.keys(registry.records).length);
+ const checkedRegistry=boundedJsonSnapshot(registry,{maxBytes:4000000,maxNodes:50000,maxDepth:8});
+ assert.equal(guard.prepared,freeResponseEligibilityPolicy(checkedRegistry).count);
  assert.equal(guard.prepared,receipt.prepared.length);
  assert.equal(receipt.guarded.finalControlEnabled,0);
  assert.equal(receipt.guarded.planQueries,3*guard.prepared);
