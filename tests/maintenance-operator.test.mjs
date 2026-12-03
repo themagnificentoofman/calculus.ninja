@@ -349,3 +349,24 @@ test('D1 growth uses the original durable inspection after restart and denies wr
   assert.equal(f.docs.get(path).budgetExceeded,true);
   assert.equal(f.docs.get('verifiedChanges/pause'),undefined);
 });
+
+test('retirement recovery reserves read-only limits and retains the entire uncertain first allowance',async()=>{
+  const f=fixture(),p=f.env.plan,step=p.steps.replace;
+  p.transition.retirement={members:[{}]};
+  step.reconciliationLimits={...step.limits,rowsWritten:0};
+  f.env.planHash=hash(canonical(p));
+  await validateMaintenancePlan(p,f.env.planHash,target);
+  const first=await maintenanceOperator(f.signed('inspect'),f.env);assert.equal(first.status,200);
+  f.lose();
+  assert.equal((await maintenanceOperator(f.signed('replace',1),f.env)).status,409);
+  f.advance(61000);
+  const recovered=await maintenanceOperator(f.signed('replace',2),f.env);
+  assert.equal(recovered.status,200);
+  const r=await recovered.json();
+  assert.equal(r.receipt.chargedAtReservation.rowsWritten,p.steps.inspect.limits.rowsWritten+step.limits.rowsWritten);
+  for (const [action,units] of [['replace',{...step.reconciliationLimits,rowsWritten:1}],['enable',step.reconciliationLimits]]) {
+    const bad=structuredClone(p);
+    bad.steps[action].reconciliationLimits=units;
+    await assert.rejects(validateMaintenancePlan(bad,hash(canonical(bad)),target),/reconciliation/);
+  }
+});
