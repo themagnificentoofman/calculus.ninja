@@ -9,12 +9,14 @@ import {applyRoundControl} from '../scripts/milestone4/round-control.mjs';
 import {createGameApi} from '../lib/server/game-api.ts';
 import {selectCompetitiveQuestions} from '../lib/server/competitive-catalog.ts';
 import {roundCreationPolicy} from '../lib/server/round-creation-policy.mjs';
+import {freeResponseFixture} from './fixtures/free-response.mjs';
+import {freeResponseQuestions} from '../lib/server/free-response-questions.mjs';
 
 const players = ['host-account','guest-account'];
 const roomOptions = {visibility:'private',settings:{winCondition:'first_to_n',targetScore:1,timeLimit:60,penalties:false}};
 const migrations = new URL('../drizzle/',import.meta.url);
 const ddl = name => readFileSync(new URL(name,migrations),'utf8');
-async function fixture(t, mode) {
+async function fixture(t, mode, choose=selectCompetitiveQuestions) {
   const sql = new DatabaseSync(':memory:');
   t.after(() => sql.close());
   for (const name of readdirSync(migrations).filter(s=>s.endsWith('.sql')).sort()) {
@@ -46,7 +48,7 @@ async function fixture(t, mode) {
   const transition=async action=>{expected=await applyRoundControl(store,db,{action,expected,incarnation:'a'.repeat(64),policyHash},()=>true);};
   const retire=()=>sql.exec("BEGIN; UPDATE round_authorization_control SET writing=1,writer_id=zeroblob(32); UPDATE cbank_publication SET state='retired',retirement_reason='fixture only' WHERE problem_ref=1; UPDATE round_authorization_control SET writing=0,writer_id=NULL,epoch=epoch+1; COMMIT;");
   const makeApi = configuredBridge => createGameApi({store,bridge:configuredBridge,compactCompetitiveBank:true,quota:async()=>{quota++;return true;},verify:async uid=>({sub:uid}),
-    select:async()=>assert.fail('competitive selection fallback'), selectCompetitive:async input=>{draws++;const result=await selectCompetitiveQuestions(db,input);await afterSelection();return result;}});
+    select:async()=>assert.fail('competitive selection fallback'), selectCompetitive:async input=>{draws++;const result=await choose(db,input);await afterSelection();return result;}});
   let api=makeApi(null);
   const useBridge=(value=bridge)=>{api=makeApi(value);};
   const post=async(uid,resource,body)=>{
@@ -58,7 +60,7 @@ async function fixture(t, mode) {
   const options=mode==='pvp'?{visibility:'private'}:roomOptions;
   const request={operationId:'test-operation-1234',mode,category:'differentiation',count:1,difficulty:'medium',roomOptions:options};
   let id;
-  const select=async(operationId=request.operationId)=>{const res=await post(players[0],'questions',{...request,operationId});if(res.status===200)id=res.body.questionSetId;return res;};
+  const select=async(operationId=request.operationId,patch={})=>{const res=await post(players[0],'questions',{...request,operationId,...patch});if(res.status===200)id=res.body.questionSetId;return res;};
   const create=()=>post(players[0],'games',{action:'create',questionSetId:id,mode,options});
   const join=()=>post(players[1],'games',{action:'join',gameId:id,mode,seatOperationId:'guest-visit-1234'});
   const start=()=>post(players[0],'games',{action:'start',gameId:id});
@@ -239,4 +241,34 @@ test('the bridge build rejects fresh selection under the original open gate befo
  assert.equal((await f.select()).status,409);
  assert.equal(f.draws(),0);
  assert.equal(f.quota(),0);
+});
+
+test('a competitive FRQ request with no registered FRQ pool never substitutes MCQ or saves a reservation',async t=>{
+ const f=await fixture(t,'pvp');await f.transition('install-disabled');await f.transition('enable');
+ const res=await f.select(undefined,{questionMix:{multipleChoice:0,freeResponse:1,order:'frq-first'}});
+ assert.equal(res.status,409);assert.equal(res.body.code,'INSUFFICIENT_CONTENT');
+ assert.equal(f.read('bankRecent/'+players[0]),null);
+ assert.equal([...f.documents.keys()].some(key=>key.startsWith('questionSets/')),false);
+});
+
+for(const mode of ['pvp','multiplayer'])test(mode+' binds FRQ configuration to its fenced creation and retry identity',async t=>{
+ // The window is obtained from real local D1, while this selected FRQ is an
+ // isolated registry fixture. This verifies the API/fence, not live admission.
+ const source=await freeResponseFixture({alterTask:task=>{task.difficulty='medium';}});
+ const questions=await freeResponseQuestions([source.record],source.admissions);
+ const f=await fixture(t,mode,async(db,input)=>{
+  const selected=await selectCompetitiveQuestions(db,{...input,questionMix:undefined});
+  return {...selected,questions};
+ });
+ await f.transition('install-disabled');await f.transition('enable');
+ const mix={multipleChoice:0,freeResponse:1,order:'frq-first'};
+ f.ok(await f.select(undefined,{questionMix:mix}));
+ const draws=f.draws();f.ok(await f.select(undefined,{questionMix:mix}));assert.equal(f.draws(),draws);
+ assert.equal((await f.select(undefined,{questionMix:{...mix,order:'uniform'}})).status,409);assert.equal(f.draws(),draws);
+ f.ok(await f.create());
+ const waiting=f.read('gameSecrets/'+f.id());assert.equal(waiting.freeResponseModeVersion,1);
+ assert.equal(f.read('games/'+f.id()).questions.length,0);assert.deepEqual(waiting.questionMix,mix);
+ if(mode==='multiplayer')f.ok(await f.join());
+ await f.transition('disable');assert.equal((await (mode==='pvp'?f.join():f.start())).status,409);
+ assert.equal(f.read('gameSecrets/'+f.id()).status,'waiting');
 });

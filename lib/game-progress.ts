@@ -14,7 +14,10 @@ export interface FreeResponseSummary {correct:number;incorrect:number;graded:num
 export function freeResponseSummary(game:GameSession,uid:string):FreeResponseSummary {
   const answers=Object.values(game.answers?.[uid]||{}).filter((a):a is FreeResponseAnswer=>a.responseFormat==='free-response');
   const graded=answers.filter(a=>a.finalization==='graded').length,correct=answers.filter(a=>a.correct===true).length;
-  return {correct,incorrect:graded-correct,graded,skipped:answers.filter(a=>a.finalization==='skipped').length,revealed:answers.filter(a=>a.finalization==='revealed').length,ungradedSubmissions:Math.max(0,Object.values(game.frAttemptCounts||{}).reduce((sum,n)=>sum+finite(n),0)-graded),finalized:answers.length,total:game.questions?.filter(q=>q.responseFormat==='free-response').length??game.questionCount??0};
+  return {correct,incorrect:graded-correct,graded,skipped:answers.filter(a=>a.finalization==='skipped').length,revealed:answers.filter(a=>a.finalization==='revealed').length,ungradedSubmissions:Math.max(0,Object.values(freeResponseAttemptCounts(game,uid)).reduce((sum,n)=>sum+finite(n),0)-graded),finalized:answers.length,total:game.questions?.filter(q=>q.responseFormat==='free-response').length??game.questionCount??0};
+}
+export function freeResponseAttemptCounts(game:GameSession,uid:string):Record<string,number>{
+  return game.freeResponseModeVersion===1?game.frAttemptCountsByPlayer?.[uid]||{}:game.frAttemptCounts||{};
 }
 export interface MatchSettings { category?: string; difficulty?: string; winCondition: 'first_to_n' | 'time_limit'; targetScore: number; timeLimit: number; penalties: boolean }
 export interface ResultReceipt { ratingChange: number; newRating: number; topicChanges: Record<string, number>; outcome: string; rank: number; rated: boolean; counted: boolean; legacy?: boolean; statisticsKind?:'free-response'|'mixed' }
@@ -27,6 +30,10 @@ export interface GameSession {
   replayVersion?:1|2; replaySequence?:number; replayChunkCount?:number; logicalEndAt?:number; endReason?:string; originalTimeLimit?:number;
   responseFormat?:'multiple-choice'|'free-response'|'mixed';
   questionMix?:{multipleChoice:number;freeResponse:number;order:'mcq-first'|'frq-first'|'uniform'};
+  /** New non-Test FR/mixed rules; absence preserves issued Test behavior. */
+  freeResponseModeVersion?:1;
+  frAttemptCountsByPlayer?:Record<string,Record<string,number>>;
+  frLastSubmissions?:Record<string,NonNullable<GameSession['frLastSubmission']>>;
   frAttemptCounts?:Record<string,number>;
   frRecentSubmissionAt?:number[];
   frLastSubmission?:{requestId:string;index:number;contractHash:string;outcome:import('./math-answer/versioned-contracts.ts').Verdict;source:string;at:number};

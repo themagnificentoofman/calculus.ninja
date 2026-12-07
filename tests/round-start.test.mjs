@@ -72,7 +72,16 @@ test('terminal preparations require an explicit clear and preserve the original 
  const rapid={mode:'rapid',category:'all',difficulty:'medium',count:20,options:{timeLimit:90}};
  const result=await s.client.start('account-one',rapid);assert.match(result,/^[a-f0-9]{64}$/);
  assert(s.calls.slice(-2).every(call=>call.request.options.timeLimit===90));
- for(const invalid of [{...rapid,options:{timeLimit:0}},{...rapid,responseFormat:'free-response'},{...input,count:21},{...input,questionMix:{multipleChoice:2,freeResponse:1,order:'uniform'}}])await assert.rejects(s.client.start('account-one',invalid));
+ for(const invalid of [{...rapid,options:{timeLimit:0}},{...rapid,responseFormat:'unsupported'},{...input,count:21},{...input,questionMix:{multipleChoice:2,freeResponse:1,order:'uniform'}}])await assert.rejects(s.client.start('account-one',invalid));
+});
+
+test('Rapid mixed-format starts bind their mix and clock across recovery',async()=>{
+ const s=setup(),rapid={...input,mode:'rapid',options:{timeLimit:90}};
+ s.lose('activate');await assert.rejects(s.client.start('account-one',rapid));
+ assert.deepEqual((await s.fresh().pending('account-one','rapid')).request,rapid);
+ await assert.rejects(s.client.start('account-one',{...rapid,questionMix:{multipleChoice:0,freeResponse:2,order:'uniform'}}),/different settings/);
+ await s.fresh().resume('account-one','rapid');
+ assert(s.calls.every(call=>JSON.stringify(call.request)===JSON.stringify(rapid)));
 });
 
 function boundaryClient(send,withLock=async(_,fn)=>fn()){

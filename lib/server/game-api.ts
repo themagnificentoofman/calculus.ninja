@@ -47,16 +47,15 @@ export function createGameApi(deps: { store: Store; bridge?:unknown; verify: (to
         if(body.responseFormat!==undefined&&!['multiple-choice','free-response'].includes(body.responseFormat))throw new GameError('Choose a supported answer format.');
         const mix=body.questionMix;
         if(mix!==undefined&&(!validQuestionMix(mix,input.count)||body.responseFormat!==undefined))throw new GameError('Choose valid MCQ and FRQ counts totaling 1–20, and a question order.');
-        if(mix!==undefined&&body.mode!=='test')throw new GameError('Question mix controls are available only in individual Test practice.');
         const free=mix?mix.freeResponse>0:body.responseFormat==='free-response',mixed=!!mix&&mix.freeResponse>0&&mix.multipleChoice>0;
         if(['test','rapid'].includes(body.mode)&&await deps.store.get('roundCreation/control')!==null)throw new GameError('Please refresh and start this round from the practice screen.',409);
-        if(free&&body.mode!=='test')throw new GameError('Free response is available only in individual Test practice.');
-        if(free&&(!deps.freeResponseEnabled||(mixed?!deps.selectMixed:!deps.selectFreeResponse)))throw new BankUnavailableError('This free-response question mix is unavailable. Try a multiple-choice round.');
         const guarded=deps.compactCompetitiveBank&&['pvp','multiplayer'].includes(body.mode);
+        if(free&&['pvp','multiplayer'].includes(body.mode)&&(!guarded||!deps.selectCompetitive))throw new BankUnavailableError('This free-response question mix is unavailable. Try a multiple-choice round.');
+        if(free&&!(guarded&&deps.selectCompetitive)&&(!deps.freeResponseEnabled||(mixed?!deps.selectMixed:!deps.selectFreeResponse)))throw new BankUnavailableError('This free-response question mix is unavailable. Try a multiple-choice round.');
         if(guarded && body.operationId===undefined && body.roomOptions===undefined) throw new GameError('Refresh the lobby page before creating a new room.',409);
         if(body.operation!==undefined&&(!guarded||body.operation!=='cancel'))throw new GameError('Unsupported round operation.');
         if(!guarded && (body.operationId!==undefined||body.roomOptions!==undefined))throw new GameError('Unsupported round identifier.');
-        const identity=guarded?await competitiveIdentity(uid,body.operationId,{mode:body.mode,...input,tag:body.tag??null,roomOptions:competitiveRoomOptions(body.mode,body.roomOptions)}):undefined;
+        const identity=guarded?await competitiveIdentity(uid,body.operationId,{mode:body.mode,...input,tag:body.tag??null,...(mix?{questionMix:mix}:{}),...(body.responseFormat?{responseFormat:body.responseFormat}:{}),roomOptions:competitiveRoomOptions(body.mode,body.roomOptions)}):undefined;
         if(identity&&body.operation==='cancel')return response(await cancelPrivate(deps.store,uid,identity,{...input,mode:body.mode},(deps.now??Date.now)()));
         if(identity){const prior=recoverSet(await deps.store.get('questionSets/'+identity.id),identity);if(prior)return response(prior);}
         try {
@@ -73,9 +72,9 @@ export function createGameApi(deps: { store: Store; bridge?:unknown; verify: (to
         const recent = solo ? (free ? selectionHistorySnapshot(history || {}) : history || {}) : {};
         const selectedFromHistory = identity ? await selectionHistoryToken(history||{}) : free ? await selectionHistoryToken(recent) : undefined;
         const includeLegacy = includesLegacyForMode(body.mode, profile?.settings);
-        const selectionInput={...input,includeLegacy,...(body.tag?{tag:body.tag}:{}),...(mixed?{questionMix:mix}:{})};
+        const selectionInput={...input,includeLegacy,...(body.tag?{tag:body.tag}:{}),...(mix?{questionMix:mix}:free&&guarded?{questionMix:{multipleChoice:0,freeResponse:input.count,order:'mcq-first'}}:{})};
         const selectionRequest=free?boundedJsonSnapshot(selectionInput,{maxBytes:8192,maxNodes:100,maxDepth:4}):selectionInput;
-        const competitiveResult = identity && deps.selectCompetitive ? await deps.selectCompetitive(selectionInput) : null;
+        const competitiveResult = identity && deps.selectCompetitive ? await deps.selectCompetitive(selectionRequest) : null;
         const result=competitiveResult ?? (mixed?await deps.selectMixed!(selectionRequest as Parameters<NonNullable<typeof deps.selectMixed>>[0],recent):await (free?deps.selectFreeResponse!:deps.select)(selectionRequest,recent));
         const selected=free?boundedJsonSnapshot(result,{maxBytes:2000000,maxNodes:180000,maxDepth:40}):result;
         if (!validQuestionResponse(selected.questions, {...input,...(mix?{questionMix:mix}:{responseFormat:free?'free-response':'multiple-choice'})})) throw new GameError('Your round could not be prepared. Please retry.', 502);
@@ -109,7 +108,11 @@ export function createGameApi(deps: { store: Store; bridge?:unknown; verify: (to
         only(body.options || {}, ['category', 'difficulty', 'timeLimit', 'settings', 'visibility']);
         if (deps.checkPlayable && !await deps.store.get(`gameSecrets/${identifier(body.questionSetId)}`)) {
           const pending = await deps.store.get(`questionSets/${body.questionSetId}`);
-          if (pending && pending.uid === uid) await deps.checkPlayable(pending.questions || []);
+          // The legacy playable check only understands MCQ storage. A V3 FRQ
+          // room uses the exact catalog-window receipt inside createGame's
+          // transaction, whose read fence covers both formats in the saved set.
+          const fencedFreeResponse=pending?.competitiveCreation?.version===3&&pending.questions?.some((q:GameQuestion)=>q.responseFormat==='free-response');
+          if (pending && pending.uid === uid && !fencedFreeResponse) await deps.checkPlayable(pending.questions || []);
         }
         return response(await games.createGame(uid, identifier(body.questionSetId), body.mode as GameMode, body.options || {}));
       }

@@ -1,7 +1,7 @@
 import type {ReplayManifest} from './contracts.ts';
 import type {ClientEventType,ServerEventType} from './contracts.ts';
 import {validQuestionMix} from '../round-question-config.mjs';
-const topics:Record<string,string>={all:'Mixed topics',integration:'Integration',differentiation:'Differentiation',limits:'Limits',series:'Series','differential equations':'Differential equations',multivariable:'Multivariable calculus'};
+import {roundTopicLabel} from '../topic-labels.mjs';
 const tiers:Record<string,string>={easy:'Easy',medium:'Medium',hard:'Hard',olympiad:'Olympiad'};
 const endings:Record<string,string>={all_answered:'All questions answered',target_reached:'Target score reached',timeout:'Time expired',lobby_expired:'Lobby expired',lobby_cancelled:'Lobby cancelled',cancelled:'Round cancelled'};
 const statuses:Record<string,string>={waiting:'Waiting for players',starting:'Starting',active:'In progress',finished:'Finished',cancelled:'Cancelled'};
@@ -11,7 +11,7 @@ export const recordedStateLabel=(status:unknown)=>lookup(statuses,status)||'Stat
 const outcomes: Record<string,string> = {win:'Win', loss:'Loss', draw:'Draw', completed:'Completed', unplayed:'Unplayed'};
 const modes: Record<string,string> = {test:'Test', rapid:'Rapid', pvp:'PvP', multiplayer:'Multiplayer', ffa:'Multiplayer'};
 export const recordedModeLabel = (mode: unknown) => lookup(modes, mode) ?? 'Unknown mode';
-export const recordedTopicLabel = (topic: unknown) => lookup(topics, topic) ?? 'Unknown topic';
+export const recordedTopicLabel = (topic: unknown) => roundTopicLabel(topic);
 export const recordedDifficultyLabel = (tier: unknown) => lookup(tiers, tier) ?? 'Unknown difficulty';
 export const recordedResultLabel = (outcome: unknown) =>
   lookup(outcomes, outcome) ?? (outcome == null ? 'No recorded result' : 'Result unavailable');
@@ -37,7 +37,7 @@ export function recordedSourceLabel(event:{source?:unknown;segmentId?:unknown},s
  * Missing historic fields stay unknown; no current preference is substituted. */
 export function recordedSettingRows(manifest:ReplayManifest):[string,string][]{
  const settings=manifest.settings||{},count=manifest.questionCount,mix=settings.questionMix;
- const rows:[string,string][]=[['Topic',lookup(topics,settings.category)||'Not recorded'],['Difficulty',lookup(tiers,settings.difficulty)||'Not recorded'],['Questions',Number.isSafeInteger(count)&&count>=0?String(count):'Not recorded']];
+ const rows:[string,string][]=[['Topic',roundTopicLabel(settings.category,'Not recorded')],['Difficulty',lookup(tiers,settings.difficulty)||'Not recorded'],['Questions',Number.isSafeInteger(count)&&count>=0?String(count):'Not recorded']];
  if(validQuestionMix(mix,count)){
   rows.push(['Question types',`${mix.multipleChoice} multiple choice · ${mix.freeResponse} free response`]);
   rows.push(['Question order',mix.order==='mcq-first'?'Multiple choice first':mix.order==='frq-first'?'Free response first':'Uniformly shuffled']);

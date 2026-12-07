@@ -1,5 +1,9 @@
 'use client';
 import { ProblemStatement } from '@/components/ProblemStatement';
+import { FreeResponseQuestionPanel } from '@/components/FreeResponseRound';
+import { RoundQuestionConfig, QuestionMixSummary, type QuestionMix } from '@/components/RoundQuestionConfig';
+import { ROUND_TOPIC_OPTIONS, roundTopicLabel } from '@/lib/topic-labels.mjs';
+import { validQuestionMix } from '@/lib/round-question-config.mjs';
 
 import {useReplayCapture,ReplayCaptureStatus,observeReplay,useRoundUrl,capturedView,clearRoundUrl} from '@/components/ReplayCapture';
 import { useState, useEffect, useRef } from 'react';
@@ -11,7 +15,7 @@ import { ProblemReference } from '@/components/ProblemReference';
 import { MathDisplay } from '@/components/MathDisplay';
 import { ContentAttribution } from '@/components/ContentAttribution';
 import { SolutionSteps } from '@/components/SolutionSteps';
-import { LastAnswerReview, type AnsweredQuestion } from '@/components/LastAnswerReview';
+import { LastAnswerReview, recordedAnswerReview, type AnsweredQuestion } from '@/components/LastAnswerReview';
 import { Trophy, RefreshCw, Home, Play, CheckCircle2, XCircle, ArrowRight, Globe, Users, Info } from 'lucide-react';
 import Image from 'next/image';
 import {PendingRoundStart,usePendingRoundStart} from '@/components/PendingRoundStart';
@@ -22,7 +26,7 @@ import { playSound } from '@/lib/sounds';
 import { hasRating } from '@/lib/progression';
 import { apiRequest, gameProgress } from '@/lib/game-session';
 import {answerSubmissionError} from '@/lib/api-request.mjs';
-import { gameStandings, nextUnanswered, type GameSession, type MultipleChoiceSession, requireMultipleChoiceSession } from '@/lib/game-progress';
+import { gameStandings, nextUnanswered, type GameSession } from '@/lib/game-progress';
 import { GameResultStatus, GameSaveError } from '@/components/GameResultStatus';
 import { Chat } from '@/components/Chat';
 
@@ -47,11 +51,12 @@ interface Question {
   difficulty: string;
 }
 
-type GameData = MultipleChoiceSession;
+type GameData = GameSession;
 
 export default function MultiplayerMode() {
+  const { user } = useAuth();
   const [match, setMatch] = useState(0);
-  return <MultiplayerMatch key={match} onPlayAgain={() => {clearRoundUrl();setMatch(value => value + 1);}} />;
+  return <MultiplayerMatch key={`${user?.uid ?? 'signed-out'}:${match}`} onPlayAgain={() => {clearRoundUrl();setMatch(value => value + 1);}} />;
 }
 
 function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
@@ -88,6 +93,9 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
   const [targetScore, setTargetScore] = useState(5);
   const [timeLimit, setTimeLimit] = useState(60);
   const [penalties, setPenalties] = useState(false);
+  const [customQuestionMix, setCustomQuestionMix] = useState<QuestionMix | null>(null);
+  const questionMix: QuestionMix = customQuestionMix ?? { multipleChoice: winCondition === 'first_to_n' ? Math.min(targetScore * 3, 20) : 20, freeResponse: 0, order: 'mcq-first' };
+  const count = questionMix.multipleChoice + questionMix.freeResponse;
   const [playerColor, setPlayerColor] = useState(profile?.color || '#a855f7');
   
   const ratingFor = (uid: string) => gameData?.receipts?.[uid]?.newRating ?? playerProfiles[uid]?.rating ?? 0;
@@ -127,6 +135,7 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
         if (parsed.targetScore) setTargetScore(parsed.targetScore);
         if (parsed.timeLimit) setTimeLimit(parsed.timeLimit);
         if (parsed.penalties !== undefined) setPenalties(parsed.penalties);
+        if (validQuestionMix(parsed.questionMix, parsed.questionMix?.multipleChoice + parsed.questionMix?.freeResponse)) setCustomQuestionMix(parsed.questionMix);
       } catch (e) {
         console.error('Failed to parse saved settings', e);
       }
@@ -141,22 +150,24 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
       winCondition,
       targetScore,
       timeLimit,
-      penalties
+      penalties,
+      questionMix: customQuestionMix
     };
     localStorage.setItem('multiplayerSettings', JSON.stringify(settingsToSave));
-  }, [category, difficulty, winCondition, targetScore, timeLimit, penalties]);
+  }, [category, difficulty, winCondition, targetScore, timeLimit, penalties, customQuestionMix]);
 
   useEffect(() => {
     if (!gameId || !user || leaving) return;
 
+    let active = true;
     const unsub = gameProgress.watchGame(gameId, user!.uid, async (view) => {
       {
-        const data = requireMultipleChoiceSession(view);
+        const data = view;
         if (data.status === 'cancelled') { setGameId(null); setGameData(null); setCreationVisibility(null); setGenerationError('This lobby was cancelled or expired. Start or join a new game.'); return; }
         setGameData(data);
         if (user && restoredGame.current !== gameId) {
           restoredGame.current = gameId;
-          const next=data.progressionVersion===3?nextUnanswered(data,user.uid):0,saved=await capturedView(user.uid,gameId);const index=saved?.index!==null&&saved?.index!==undefined?Math.min(saved.index,next):next;const answer=data.answers?.[user.uid]?.[index];setCurrentIndex(index);setSelectedOption(answer?.selectedOption??saved?.selectedOption??null);setShowExplanation(Boolean(answer));if(answer&&data.questions?.[index])setLastAnswer({question:data.questions[index],selectedOption:answer.selectedOption});
+          const next=data.progressionVersion===3?nextUnanswered(data,user.uid):0,saved=await capturedView(user.uid,gameId);if(!active||auth.currentUser?.uid!==user.uid)return;const index=saved?.index!==null&&saved?.index!==undefined?Math.min(saved.index,next):next;const answer=data.answers?.[user.uid]?.[index];setCurrentIndex(index);setSelectedOption(answer?.selectedOption??saved?.selectedOption??null);setShowExplanation(Boolean(answer));if(answer)setLastAnswer(recordedAnswerReview(data,user.uid,index));
         }
         
         // Fetch profiles for players we don't have yet
@@ -178,7 +189,7 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
       setGenerationError('You have left this lobby or it is no longer available. Start or join a new game.');
     });
 
-    return () => unsub();
+    return () => { active = false; unsub(); };
   }, [gameId, user, leaving]);
 
   const hostId = gameData?.players?.[0];
@@ -204,7 +215,7 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
   async function loadHostRoom(id:string) {
     if (!user) return false;
     const uid = user.uid;
-    const game = requireMultipleChoiceSession(await gameProgress.getGame(id, uid));
+    const game = await gameProgress.getGame(id, uid);
     if (auth.currentUser?.uid !== uid) return false;
     if (game.mode !== 'multiplayer' || game.players[0] !== uid) throw Error('This lobby belongs to another host.');
     if (game.status === 'cancelled') {
@@ -219,10 +230,10 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
   }
   const hostStart = usePendingRoundStart(user?.uid, 'multiplayer', loadHostRoom, gameId && gameData?.players[0] === user?.uid ? gameId : closedHostId);
   const createGame = () => {
-    if (!user) return;
+    if (!user || count < 1 || count > 20) return;
     setClosedHostId(null);
     setGenerationError('');
-    return hostStart.start({mode:'multiplayer',category,difficulty,count:winCondition === 'first_to_n' ? Math.min(targetScore * 3,20) : 20,options:{visibility:creationVisibility ?? 'private',settings:{winCondition,targetScore,timeLimit,penalties}}});
+    return hostStart.start({mode:'multiplayer',category,difficulty,count,questionMix,options:{visibility:creationVisibility ?? 'private',settings:{winCondition,targetScore,timeLimit,penalties}}});
   };
 
   const joinGame = async (idToJoin: string, source:'manual'|'link'='manual') => {
@@ -264,7 +275,7 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
       if (!result.answer) return;
       setSelectedOption(result.answer.selectedOption);
       setGameData(result.game as GameData);
-      setLastAnswer({ question: result.game.questions[currentIndex], selectedOption: result.answer.selectedOption });
+      setLastAnswer(recordedAnswerReview(result.game, user.uid, currentIndex));
       playSound(result.answer.correct ? 'correct' : 'incorrect');
       if (result.answer.xp && !result.duplicate) {
         setXpEarned(result.answer.xp); setTimeout(() => setXpEarned(null), 2000);
@@ -272,6 +283,20 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
       setShowExplanation(true);
     } catch (error) { setSaveError(answerSubmissionError(error)); }
     finally { busy.current = false; setSaving(false); }
+  };
+
+  useEffect(() => {
+    const answer = user && gameData?.answers?.[user.uid]?.[currentIndex];
+    if (!answer) return;
+    setShowExplanation(true);
+    setSelectedOption(answer.responseFormat === 'free-response' ? null : answer.selectedOption);
+  }, [gameData, currentIndex, user]);
+
+  const handleFreeResponseResult = (game: GameSession, finalized: boolean) => {
+    if (!user) return;
+    setGameData(game);
+    setShowExplanation(finalized);
+    if (finalized) setLastAnswer(recordedAnswerReview(game, user.uid, currentIndex));
   };
 
   const nextQuestion = () => {
@@ -341,13 +366,7 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
                   onChange={e => setCategory(e.target.value)}
                   className="w-full appearance-none bg-zinc-950 border border-zinc-800 rounded-2xl p-4 text-white focus:outline-none focus:border-purple-500 focus:ring-1 focus:ring-purple-500 transition-all"
                 >
-                  <option value="all">All</option>
-                  <option value="integration">Integration</option>
-                  <option value="differentiation">Differentiation</option>
-                  <option value="limits">Limits</option>
-                  <option value="series">Series</option>
-                  <option value="differential equations">Differential Equations</option>
-                  <option value="multivariable">Multivariable Calculus</option>
+                  {ROUND_TOPIC_OPTIONS.map(({value,label}) => <option key={value} value={value}>{label}</option>)}
                 </select>
                 <div className="absolute inset-y-0 right-0 flex items-center pr-4 pointer-events-none text-zinc-500">
                   <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
@@ -379,6 +398,9 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
                 ))}
               </div>
             </div>
+
+            <RoundQuestionConfig value={questionMix} onChange={setCustomQuestionMix} />
+            {winCondition === 'first_to_n' && targetScore > count && <p className="text-sm text-amber-300">The target exceeds the question count. The match will end when everyone finishes their questions.</p>}
 
             <div>
               <label className="flex items-center gap-2 text-sm font-bold text-zinc-300 mb-3 uppercase tracking-wider group relative w-fit">
@@ -519,7 +541,7 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
             </div>
           </div>
 
-          <button onClick={createGame} className="min-h-12 w-full rounded-2xl bg-purple-600 px-6 py-4 text-lg font-bold text-white hover:bg-purple-500">
+          <button disabled={count<1||count>20||hostStart.loading||!!hostStart.pending} onClick={createGame} className="disabled:opacity-50 min-h-12 w-full rounded-2xl bg-purple-600 px-6 py-4 text-lg font-bold text-white hover:bg-purple-500">
             Create {creationVisibility} lobby
           </button>
         </div>
@@ -550,12 +572,13 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
             <div className="space-y-2 text-sm">
               <div className="flex justify-between">
                 <span className="text-zinc-400">Category:</span>
-                <span className="text-white capitalize">{gameData.category || 'all'}</span>
+                <span className="text-white capitalize">{roundTopicLabel(gameData.category)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-zinc-400">Difficulty:</span>
                 <span className="text-white capitalize">{gameData.difficulty || 'medium'}</span>
               </div>
+              <QuestionMixSummary value={gameData.questionMix} count={gameData.questionCount ?? gameData.questions?.length} />
               <div className="flex justify-between">
                 <span className="text-zinc-400">Win Condition:</span>
                 <span className="text-white capitalize">{gameData.settings?.winCondition === 'first_to_n' ? 'First to N' : 'Time Limit'}</span>
@@ -631,6 +654,7 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
   }
 
   if (gameData?.status === 'finished') {
+    const lastIndex = Math.max(-1, ...Object.keys(gameData.answers?.[user.uid] || {}).map(Number));
     const standings = gameStandings(gameData);
     const sortedPlayers = standings.map(p => p.uid);
     const outcome = standings.find(p => p.uid === user.uid)?.outcome;
@@ -692,7 +716,7 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
           </div>
           
           <ReplayCaptureStatus status={captureStatus} /><GameResultStatus gameId={gameId} />
-          <LastAnswerReview answer={lastAnswer} />
+          <LastAnswerReview answer={recordedAnswerReview(gameData, user.uid, lastIndex)} />
 
           <div className="flex flex-col gap-4">
             <button 
@@ -724,7 +748,8 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
 
   if (gameData?.status === 'active' && gameData.questions) {
     const q = gameData.questions[currentIndex];
-    const isCorrect = selectedOption === q?.correctIndex;
+    const isCorrect = gameData.answers?.[user.uid]?.[currentIndex]?.correct === true;
+    const withholdReview = gameData.freeResponseModeVersion === 1;
     
     // Sort players by score for the leaderboard
     const standings = gameStandings(gameData);
@@ -762,7 +787,14 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
             )}
           </div>
 
-          {q && (
+          {q?.responseFormat === 'free-response' && <FreeResponseQuestionPanel
+            key={`${user.uid}:${gameId}:${currentIndex}`}
+            game={gameData} id={gameId!} uid={user.uid} index={currentIndex}
+            onPendingChange={setSaving} onResult={handleFreeResponseResult}
+            onNext={nextQuestion} onFinish={nextQuestion}
+          />}
+
+          {q && q.responseFormat !== 'free-response' && (
             
               <div 
                 key={currentIndex}
@@ -783,7 +815,7 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
                         btnClass += "bg-zinc-950 border-zinc-800 hover:border-purple-500/50 hover:bg-zinc-800 cursor-pointer text-zinc-300";
                       }
                     } else {
-                      if (i === q.correctIndex) {
+                      if ((!withholdReview && i === q.correctIndex) || (withholdReview && i === selectedOption && isCorrect)) {
                         btnClass += "bg-emerald-500/20 border-emerald-500 text-emerald-400";
                       } else if (i === selectedOption) {
                         btnClass += "bg-red-500/20 border-red-500 text-red-400";
@@ -826,7 +858,7 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
             
           )}
 
-          {showExplanation && q && (
+          {showExplanation && q && q.responseFormat !== 'free-response' && (
             <div
               className={`p-4 sm:p-6 rounded-2xl border mb-8 ${isCorrect ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-red-500/10 border-red-500/30'}`}
             >
@@ -841,14 +873,14 @@ function MultiplayerMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
                 </h3>
               </div>
               
-              <div className="prose prose-invert max-w-none">
+              {!withholdReview ? <div className="prose prose-invert max-w-none">
                 <ProblemReference problemId={q.problemId} problemRevision={q.problemRevision} />
               <h4 className="text-zinc-300 font-medium mb-2">Explanation:</h4>
                 <div className="text-zinc-400 leading-relaxed w-full flex flex-col gap-4">
                   <SolutionSteps steps={q.explanation} />
                   <ContentAttribution credit={q.contentAttribution} />
                 </div>
-              </div>
+              </div> : <p className="text-sm text-zinc-300">Your result is saved. Reference answers and solutions are available after the match ends.</p>}
 
               <div className="mt-8 flex justify-end">
                 <button 

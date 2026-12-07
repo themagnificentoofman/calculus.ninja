@@ -26,7 +26,7 @@ test('history and replay show saved outcomes independently of whether a round fi
   assert.equal(recordedResultLabel('unplayed'), 'Unplayed');
   assert.equal(recordedResultLabel('draw'), 'Draw');
   assert.equal(recordedResultLabel(undefined), 'No recorded result');
-  assert.equal(recordedTopicLabel('all'), 'Mixed topics');
+  assert.equal(recordedTopicLabel('all'), 'Mixed Topics');
   for (const value of ['future_internal_code', 'constructor', null]) {
     assert.equal(recordedModeLabel(value), 'Unknown mode');
     assert.equal(recordedTopicLabel(value), 'Unknown topic');

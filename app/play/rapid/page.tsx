@@ -1,6 +1,10 @@
 'use client';
 import { ContentAttribution } from '@/components/ContentAttribution';
-import { requireMultipleChoiceQuestions } from '@/lib/game-progress';
+import type { GameQuestion, GameSession } from '@/lib/game-progress';
+import { FreeResponseQuestionPanel } from '@/components/FreeResponseRound';
+import { RoundQuestionConfig, type QuestionMix } from '@/components/RoundQuestionConfig';
+import { LastAnswerReview, recordedAnswerReview } from '@/components/LastAnswerReview';
+import { ROUND_TOPIC_OPTIONS } from '@/lib/topic-labels.mjs';
 import { ProblemStatement } from '@/components/ProblemStatement';
 
 import {useReplayCapture,ReplayCaptureStatus,observeReplay,useRoundUrl,capturedView} from '@/components/ReplayCapture';
@@ -21,18 +25,7 @@ import { GameResultStatus, GameSaveError } from '@/components/GameResultStatus';
 import { auth, db } from '@/firebase';
 import { doc, onSnapshot } from 'firebase/firestore';
 
-interface Question {
-  contentNotice?: import('@/lib/bank/contracts').ContentNotice;
-  problemId?: string;
-  problemRevision?: number;
-  legacy?: boolean;
-  latexProblem: string;
-  options: string[];
-  correctIndex: number;
-  explanation: string | string[];
-  topic: string;
-  difficulty: string;
-}
+type Question = GameQuestion;
 
 export default function RapidMode() {
   const {user}=useAuth();
@@ -44,6 +37,8 @@ function RapidPractice() {
   const [category, setCategory] = useState('all');
   const [difficulty, setDifficulty] = useState('medium');
   const [timeLimit, setTimeLimit] = useState(60); // seconds
+  const [questionMix, setQuestionMix] = useState<QuestionMix>({ multipleChoice: 20, freeResponse: 0, order: 'mcq-first' });
+  const count = questionMix.multipleChoice + questionMix.freeResponse;
   
   const [generationError, setGenerationError] = useState('');
   const [reviewedProblems, setReviewedProblems] = useState<Question[]>([]);
@@ -90,8 +85,9 @@ function RapidPractice() {
     const round=await gameProgress.getGame(id);
     if(round.mode!=='rapid'||!['active','finished','cancelled'].includes(round.status))throw Error('This round is unavailable in Rapid practice.');
     if(auth.currentUser?.uid!==uid)return false;
-    const savedQuestions=requireMultipleChoiceQuestions(round.questions);
+    const savedQuestions=round.questions||[];
     setGameId(id);setRoundGame(round);setQuestions(savedQuestions);setCurrentIndex(nextUnanswered(round,uid));
+    if (round.questionMix) setQuestionMix(round.questionMix);
     setSelectedOption(null);setScore(round.scores[uid]||0);setCategory(round.category||'all');setDifficulty(round.difficulty||'medium');
     setReviewedProblems(savedQuestions.filter((_,index)=>Boolean(round.answers?.[uid]?.[index])));
     deadlineRef.current=round.deadline||0;startTimeRef.current=round.startTime||0;
@@ -104,8 +100,8 @@ function RapidPractice() {
   const changeSettings=()=>{setGameId(null);setRoundGame(null);setQuestions([]);setFinished(false);setCountdown(null);deadlineRef.current=0;startTimeRef.current=0;finishedRef.current=false;};
   const loading=roundStart.loading;
   const startGame=()=>{
-    if(!user||busy.current)return;setGenerationError('');setSaveError('');
-    return roundStart.start({mode:'rapid',category,difficulty,count:20,options:{timeLimit}});
+    if(!user||busy.current||count<1||count>20)return;setGenerationError('');setSaveError('');
+    return roundStart.start({mode:'rapid',category,difficulty,count,questionMix,options:{timeLimit}});
   };
 
   const finishGame = useCallback(async () => {
@@ -113,7 +109,7 @@ function RapidPractice() {
     finishedRef.current = true;
     try {
       const result = await gameProgress.completeGame(gameId, user.uid);
-      if (result.game.status === 'finished') { setFinished(true); playSound('end'); }
+      if (result.game.status === 'finished') { setRoundGame(result.game); setQuestions(result.game.questions||[]); setFinished(true); playSound('end'); }
       else { setRoundGame(result.game);deadlineRef.current = result.game.deadline || 0; finishedRef.current = false; }
     } catch (error) {
       finishedRef.current = false;
@@ -126,7 +122,8 @@ function RapidPractice() {
     return gameProgress.watchGame(gameId, user.uid, game => {
       setRoundGame(game);deadlineRef.current = game.deadline || 0; startTimeRef.current = game.startTime || 0;
       setScore(game.scores[user.uid] || 0);
-      setReviewedProblems(requireMultipleChoiceQuestions(game.questions).filter((_, index) => Boolean(game.answers?.[user.uid]?.[index])));
+      setQuestions(game.questions||[]);
+      setReviewedProblems((game.questions||[]).filter((_, index) => Boolean(game.answers?.[user.uid]?.[index])));
       if (game.status === 'finished') { finishedRef.current = true; setFinished(true); }
       if (game.status === 'cancelled') { finishedRef.current = true;deadlineRef.current=0;setCountdown(null); }
     }, () => setSaveError('Game sync failed. Please reconnect.'));
@@ -169,6 +166,24 @@ function RapidPractice() {
     finally { busy.current = false; setSaving(false); }
   };
 
+  const handleFreeResponseResult = (game: GameSession, finalized: boolean) => {
+    if (!user || !gameId) return;
+    setRoundGame(game);
+    setQuestions(game.questions || []);
+    setScore(game.scores[user.uid] || 0);
+    deadlineRef.current = game.deadline || 0;
+    setReviewedProblems((game.questions || []).filter((_, index) => Boolean(game.answers?.[user.uid]?.[index])));
+    if (game.status === 'finished') {
+      finishedRef.current = true;
+      setFinished(true);
+      playSound('end');
+    } else if (finalized) {
+      observeReplay(gameId, 'automatic_advance', { questionIndex: currentIndex }, user.uid);
+      setCurrentIndex(nextUnanswered(game, user.uid));
+      setSelectedOption(null);
+    }
+  };
+
   useRoundUrl(user?.uid,gameId,id=>{void loadRound(id).catch(()=>setGenerationError('Your round could not be loaded. Please refresh and try again.'));});
   const captureStatus=useReplayCapture(user?.uid,gameId,roundGame?.replayVersion,{index:!loading&&!finished&&countdown===null&&questions.length?currentIndex:null,selectedOption,feedbackIndex:null,finished,settled:!saving});
 
@@ -194,6 +209,7 @@ function RapidPractice() {
   if(roundGame?.status==='cancelled')return <CancelledRound onSettings={changeSettings} error={roundStart.error}/>;
 
   if (finished) {
+    const lastIndex = Math.max(-1, ...Object.keys(roundGame?.answers?.[user.uid] || {}).map(Number));
     return (
       <div className="min-h-screen flex flex-col items-center justify-center p-4">
         <div
@@ -201,16 +217,17 @@ function RapidPractice() {
         >
           <Zap className="w-20 h-20 text-yellow-500 mx-auto mb-6" />
           <h2 className="text-3xl font-bold mb-2">Rapid Complete!</h2>
-          <p className="text-zinc-400 mb-8">You solved <span className="font-bold font-mono text-xl" style={{ color: playerColor }}>{score}</span> {score === 1 ? 'problem' : 'problems'}. This round allowed {timeLimit} seconds; wrong answers deducted 5 seconds.</p>
+          <p className="text-zinc-400 mb-8">You solved <span className="font-bold font-mono text-xl" style={{ color: playerColor }}>{score}</span> {score === 1 ? 'problem' : 'problems'}. This round allowed {timeLimit} seconds; wrong answers deducted 5 seconds.{['free-response','mixed'].includes(roundGame?.responseFormat || '') && ' Skipped and ungraded free responses did not deduct time.'}</p>
           
           <ReplayCaptureStatus status={captureStatus} /><GameResultStatus gameId={gameId} /><GameSaveError error={generationError||roundStart.error} /><PendingRoundStart state={roundStart}/>
+          {roundGame && <LastAnswerReview answer={recordedAnswerReview(roundGame,user.uid,lastIndex)} />}
           {reviewedProblems.length > 0 && <details className="my-4 text-left"><summary className="min-h-11 cursor-pointer text-sm text-zinc-400">Report an answered problem</summary>
             {reviewedProblems.map((question, index) => <div key={question.problemId || index} className="my-3 rounded-xl border border-zinc-800 p-3"><ProblemStatement math={question.latexProblem} legacy={question.legacy} /><ContentAttribution credit={question.contentNotice} /><ProblemReference problemId={question.problemId} problemRevision={question.problemRevision} /></div>)}
           </details>}
           <div className="flex flex-col gap-4">
             <button 
               onClick={startGame}
-              disabled={!!roundStart.pending||roundStart.loading}
+              disabled={!!roundStart.pending||roundStart.loading||count<1||count>20}
               className="disabled:opacity-40 disabled:cursor-not-allowed w-full py-3 bg-yellow-600 hover:bg-yellow-500 rounded-xl font-bold transition-colors"
             >
               Play Again
@@ -245,6 +262,13 @@ function RapidPractice() {
       </div>
     );
   }
+
+  if (questions.length > 0 && currentIndex >= questions.length) return <main className="mx-auto max-w-2xl px-4 py-24 text-center">
+    <h1 className="text-2xl font-bold">All questions are complete</h1>
+    <p className="mt-3 text-zinc-400">Your answers are saved. Finishing this round…</p>
+    <GameSaveError error={saveError} />
+    <button className="mt-5 min-h-11 rounded-xl border border-zinc-700 px-4 py-2" onClick={() => void finishGame()}>Check round status</button>
+  </main>;
 
   if (questions.length > 0) {
     const q = questions[currentIndex];
@@ -282,8 +306,14 @@ function RapidPractice() {
           </div>
         </div>
 
-        
-          <div 
+        {q.responseFormat === 'free-response' ? <FreeResponseQuestionPanel
+          key={`${user.uid}:${gameId}:${currentIndex}`}
+          game={roundGame!} id={gameId!} uid={user.uid} index={currentIndex}
+          disabled={countdown !== null || timeLeft === 0}
+          onPendingChange={setSaving} onResult={handleFreeResponseResult}
+          onNext={() => setCurrentIndex(nextUnanswered(roundGame!, user.uid))}
+          onFinish={() => void finishGame()}
+        /> : <div
             key={currentIndex}
             className="bg-zinc-900 border border-zinc-800 rounded-3xl p-4 sm:p-8 mb-8"
           >
@@ -329,8 +359,7 @@ function RapidPractice() {
                 </button>
               </div>
             )}
-          </div>
-        
+          </div>}
       </div>
     );
   }
@@ -368,13 +397,7 @@ function RapidPractice() {
                 onChange={e => setCategory(e.target.value)}
                 className="w-full appearance-none bg-zinc-950 border border-zinc-800 rounded-2xl p-4 text-white focus:outline-none focus:border-yellow-500 focus:ring-1 focus:ring-yellow-500 transition-all"
               >
-                <option value="all">All</option>
-                <option value="integration">Integration</option>
-                <option value="differentiation">Differentiation</option>
-                <option value="limits">Limits</option>
-                <option value="series">Series</option>
-                <option value="differential equations">Differential Equations</option>
-                <option value="multivariable">Multivariable Calculus</option>
+                {ROUND_TOPIC_OPTIONS.map(({value,label}) => <option key={value} value={value}>{label}</option>)}
               </select>
               <div className="absolute inset-y-0 right-0 flex items-center pr-4 pointer-events-none text-zinc-500">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
@@ -406,6 +429,8 @@ function RapidPractice() {
               ))}
             </div>
           </div>
+
+          <RoundQuestionConfig value={questionMix} onChange={setQuestionMix} />
 
           <div>
             <label className="flex items-center gap-2 text-sm font-bold text-zinc-300 mb-3 uppercase tracking-wider group relative w-fit">
@@ -457,7 +482,7 @@ function RapidPractice() {
         <div className="pt-4 border-t border-zinc-800/50">
           <button 
             onClick={startGame}
-              disabled={!!roundStart.pending||roundStart.loading}
+              disabled={!!roundStart.pending||roundStart.loading||count<1||count>20}
             className="disabled:opacity-40 disabled:cursor-not-allowed w-full py-4 bg-yellow-600 hover:bg-yellow-500 text-white rounded-2xl font-bold text-lg transition-all hover:scale-[1.02] hover:shadow-lg hover:shadow-yellow-500/20 flex items-center justify-center gap-2 group"
           >
             <Zap className="w-5 h-5 fill-current" /> 

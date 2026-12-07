@@ -21,7 +21,7 @@ const [filters,setFilters]=useState<HistoryFilters>({}),[pages,setPages]=useStat
   <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
    {select('Mode','mode',[['all','All modes'],['test','Test'],['rapid','Rapid'],['pvp','PvP'],['multiplayer','Multiplayer']])}
    {select('Answer format','responseFormat',[['all','All formats'],['multiple-choice','Multiple choice'],['free-response','Free response'],['mixed','MCQ + FRQ']])}
-   {select('Topic','topic',[['all','All topics'],['integration','Integration'],['differentiation','Differentiation'],['limits','Limits'],['series','Series'],['differential equations','Differential equations'],['multivariable','Multivariable'],['mixed','Mixed'],['unknown','Unknown']])}
+   {select('Topic','topic',[['all','All topics'],['integration','Integration'],['differentiation','Differentiation'],['limits','Limits'],['series','Series'],['differential equations','Differential equations'],['multivariable','Multivariable'],['mixed','Mixed Topics'],['unknown','Unknown']])}
    {select('Difficulty','difficulty',[['all','All difficulties'],['easy','Easy'],['medium','Medium'],['hard','Hard'],['olympiad','Olympiad'],['unknown','Unknown']])}
    {select('Recorded result','result',[['all','All results'],['win','Win'],['loss','Loss'],['draw','Draw'],['completed','Completed'],['unplayed','Unplayed'],['unknown','No recorded result']])}
    {select('Replay capability','replay',[['all','All rounds'],['recorded','Recording enabled'],['legacy','Legacy']])}

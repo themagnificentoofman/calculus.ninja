@@ -39,6 +39,9 @@ export default function HelpPage() {
               <li><strong>No cheating:</strong> Using external calculators (like WolframAlpha, Symbolab) or AI tools during ranked matches is strictly prohibited.</li>
               <li><strong>Time limits:</strong> Rapid uses the time limit you choose, and each incorrect answer removes 5 seconds. In PvP and Multiplayer, you race against others.</li>
               <li><strong>Scoring:</strong> Correct answers increase your score and earn XP. Rating changes only after competitive matches. Incorrect answers may result in penalties depending on the game mode.</li>
+              <li><strong>Question types:</strong> Test, Rapid, PvP and Multiplayer let you choose multiple-choice and free-response counts and their order. Everyone in a competitive match receives the same questions in the same order.</li>
+              <li><strong>Free response:</strong> An answer the checker cannot grade stays editable and earns no points or penalty. You can skip without an incorrect-answer penalty. In Test, a finalized answer opens its review. In Rapid, PvP and Multiplayer rounds containing free-response questions, reference answers and worked solutions open after the entire round ends.</li>
+              <li><strong>Mixed Topics:</strong> Questions can come from any eligible topic. A round does not necessarily include every topic.</li>
               <li><strong>Match results:</strong> Players who participate rank ahead of those who submit no answers. Players who participate and tie on score share a place. PvP ends when both players finish. A target-score match also ends when a player reaches the target. Timed games use a shared deadline. Other competitive games have a 30-minute limit.</li>
               <li><strong>Respect others:</strong> Maintain a positive environment in multiplayer modes.</li>
             </ul>
@@ -83,7 +86,7 @@ export default function HelpPage() {
               In PvP and Multiplayer, your rating reflects how you finish against each opponent. Beating a higher-rated player earns more than beating a lower-rated player. A tie counts as half a win. Your rating can change by at most 32 points per match, regardless of room size or difficulty. If nobody solves a problem, everyone keeps their rating.
             </p>
             <p className="text-zinc-400 mb-4 leading-relaxed">
-              Overall and topic ratings start at zero and cannot fall below zero. For a topic rating, only questions in that topic that both players attempted count. You are Unrated until your first qualifying competitive result. After that, a zero rating is Bronze.
+              Overall and topic ratings start at zero and cannot fall below zero. For a topic rating, only questions in that topic with graded answers from both players count. Free-response and multiple-choice answers follow the same competitive scoring and rating rules, while their accuracy statistics stay separate. Ungraded submissions and skips supply no correctness result for these comparisons. You are Unrated until your first qualifying competitive result. After that, a zero rating is Bronze.
             </p>
             <p className="text-zinc-400 mb-4 leading-relaxed">
               Every correct answer earns 10 XP (Easy), 20 XP (Medium), 30 XP (Hard), or 50 XP (Olympiad), in every mode. There are no placement bonuses. Level L requires 100 × L² total XP: level 1 needs 100, level 2 needs 400, and level 3 needs 900. Topic levels follow the same curve.

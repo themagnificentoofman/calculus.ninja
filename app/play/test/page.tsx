@@ -2,6 +2,7 @@
 import {practiceSignInReturn,readStudyPractice} from '@/lib/study/practice-link.mjs';
 import { FreeResponseRound } from '@/components/FreeResponseRound';
 import {RoundQuestionConfig,type QuestionMix} from '@/components/RoundQuestionConfig';
+import {ROUND_TOPIC_OPTIONS,roundTopicLabel} from '@/lib/topic-labels.mjs';
 import { ProblemStatement } from '@/components/ProblemStatement';
 
 import {useReplayCapture,ReplayCaptureStatus,observeReplay,useRoundUrl,capturedView} from '@/components/ReplayCapture';
@@ -171,7 +172,7 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
         >
           <Calculator className="w-20 h-20 text-blue-500 mx-auto mb-6" />
           <h2 className="text-3xl font-bold mb-2">Test Complete!</h2>
-          {['free-response','mixed'].includes(roundGame?.responseFormat||'')?<div className="mb-8 text-zinc-300"><>{mcTotal>0&&<p className="mb-4">Multiple choice: {mcAnswers.filter(a=>a.correct).length} correct out of {mcTotal}.</p>}<p className="font-medium text-white">Free response</p></><p className="mb-4">{summary?.graded?`${summary.correct} correct out of ${summary.graded} graded answers (${Math.round(100*summary.correct/summary.graded)}%).`:'No graded answers in this round.'}</p>{summary&&<dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-zinc-400">Finalized</dt><dd>{summary.finalized} / {summary.total}</dd></div><div><dt className="text-zinc-400">Ungraded submissions</dt><dd>{summary.ungradedSubmissions}</dd></div><div><dt className="text-zinc-400">Skipped</dt><dd>{summary.skipped}</dd></div><div><dt className="text-zinc-400">Revealed</dt><dd>{summary.revealed}</dd></div></dl>}<p className="mt-4 text-xs text-zinc-400">Skipped, revealed and ungraded submissions do not count as incorrect. Free-response results are separate from multiple-choice accuracy and competitive ratings.</p></div>:<p className="text-zinc-400 mb-8">You scored <span className="font-bold font-mono text-xl" style={{ color: playerColor }}>{score}</span> out of {questions.length}</p>}
+          {['free-response','mixed'].includes(roundGame?.responseFormat||'')?<div className="mb-8 text-zinc-300"><>{mcTotal>0&&<p className="mb-4">Multiple choice: {mcAnswers.filter(a=>a.correct).length} correct out of {mcTotal}.</p>}<p className="font-medium text-white">Free response</p></><p className="mb-4">{summary?.graded?`${summary.correct} correct out of ${summary.graded} graded answers (${Math.round(100*summary.correct/summary.graded)}%).`:'No graded answers in this round.'}</p>{summary&&<dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-zinc-400">Finalized</dt><dd>{summary.finalized} / {summary.total}</dd></div><div><dt className="text-zinc-400">Ungraded submissions</dt><dd>{summary.ungradedSubmissions}</dd></div><div><dt className="text-zinc-400">Skipped</dt><dd>{summary.skipped}</dd></div><div><dt className="text-zinc-400">Revealed</dt><dd>{summary.revealed}</dd></div></dl>}<p className="mt-4 text-xs text-zinc-400">Skipped, revealed and ungraded submissions do not count as incorrect. Free-response accuracy is recorded separately from multiple-choice accuracy. Test practice does not change competitive ratings.</p></div>:<p className="text-zinc-400 mb-8">You scored <span className="font-bold font-mono text-xl" style={{ color: playerColor }}>{score}</span> out of {questions.length}</p>}
           
           <ReplayCaptureStatus status={captureStatus} /><GameResultStatus gameId={gameId} /><GameSaveError error={generationError||roundStart.error} /><PendingRoundStart state={roundStart}/>
           <div className="flex flex-col gap-4">
@@ -354,7 +355,7 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
       {(generationError||roundStart.error) && <p role="alert" className="mb-6 rounded-xl border border-red-500/30 bg-red-500/10 p-4 text-red-300">{generationError||roundStart.error}</p>}
       <div className="bg-zinc-900/50 border border-zinc-800/50 rounded-3xl p-6 sm:p-10 space-y-8 backdrop-blur-sm shadow-xl">
         <div className="space-y-6">
-          {drill?<div className="space-y-3"><h2 className="text-xl font-semibold">Practice {drill.label}</h2><p className="text-zinc-300 capitalize">{category} · {difficulty} · {drill.format==='free-response'?'Free response':'Multiple choice'} · 1 question</p><p className="text-sm text-zinc-400">Your recent practice can affect which questions are available.</p>{study?.broaderHref&&<a href={study.broaderHref} className="inline-flex min-h-11 items-center rounded text-emerald-300 underline">Open broader practice setup</a>}</div>:<>
+          {drill?<div className="space-y-3"><h2 className="text-xl font-semibold">Practice {drill.label}</h2><p className="text-zinc-300 capitalize">{roundTopicLabel(category)} · {difficulty} · {drill.format==='free-response'?'Free response':'Multiple choice'} · 1 question</p><p className="text-sm text-zinc-400">Your recent practice can affect which questions are available.</p>{study?.broaderHref&&<a href={study.broaderHref} className="inline-flex min-h-11 items-center rounded text-emerald-300 underline">Open broader practice setup</a>}</div>:<>
           <RoundQuestionConfig value={questionMix} onChange={setQuestionMix}/>
           <div>
             <label className="flex items-center gap-2 text-sm font-bold text-zinc-300 mb-3 uppercase tracking-wider group relative w-fit">
@@ -370,13 +371,7 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
                 onChange={e => setCategory(e.target.value)}
                 className="w-full appearance-none bg-zinc-950 border border-zinc-800 rounded-2xl p-4 text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all"
               >
-                <option value="all">Mixed topics</option>
-                <option value="integration">Integration</option>
-                <option value="differentiation">Differentiation</option>
-                <option value="limits">Limits</option>
-                <option value="series">Series</option>
-                <option value="differential equations">Differential Equations</option>
-                <option value="multivariable">Multivariable Calculus</option>
+                {ROUND_TOPIC_OPTIONS.map(({value,label})=><option key={value} value={value}>{label}</option>)}
               </select>
               <div className="absolute inset-y-0 right-0 flex items-center pr-4 pointer-events-none text-zinc-500">
                 <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>

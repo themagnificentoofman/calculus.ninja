@@ -6,6 +6,8 @@ import {reserveQuestionSet,reservedIdentities,observeReservedQuestions} from '..
 import {recordExposures} from '../lib/bank/exposure.ts';
 import {createServerGames} from '../lib/server/game-engine.ts';
 import {createGameApi} from '../lib/server/game-api.ts';
+import {freeResponseFixture} from './fixtures/free-response.mjs';
+import {freeResponseQuestions} from '../lib/server/free-response-questions.mjs';
 class MemoryStore {
  docs=new Map();writes=0;tail=Promise.resolve();retry=0;loseAck=false;
  async get(path){return this.docs.has(path)?structuredClone(this.docs.get(path)):null;}
@@ -39,7 +41,7 @@ test('stable account-scoped identity binds every client setting and rejects hidd
  assert.notEqual((await roundIdentity('bobby','operation_one',request)).id,identity.id);
  assert.notEqual((await roundIdentity('alice','operation_two',request)).id,identity.id);
  assert.notEqual((await roundIdentity('alice','operation_one',{...request,difficulty:'hard'})).requestHash,identity.requestHash);
- for(const value of [{...request,count:21},{...request,answer:'secret'},{...request,options:{timeLimit:60}},{...request,questionMix:{multipleChoice:1,freeResponse:2,order:'uniform'}},{...request,mode:'rapid'},{...request,mode:'pvp',responseFormat:'free-response'}])await assert.rejects(roundIdentity('alice','operation_one',value));
+ for(const value of [{...request,count:21},{...request,answer:'secret'},{...request,options:{timeLimit:60}},{...request,questionMix:{multipleChoice:1,freeResponse:2,order:'uniform'}},{...request,mode:'rapid'},{...request,mode:'pvp',responseFormat:'unsupported'}])await assert.rejects(roundIdentity('alice','operation_one',value));
  for(const mode of ['rapid','multiplayer']){
   const options=mode==='rapid'?{timeLimit:60}:{winCondition:'time_limit',targetScore:5,timeLimit:60,penalties:false};
   const a=await roundIdentity('alice','operation_one',{...request,mode,options}),b=await roundIdentity('alice','operation_one',{...request,mode,options:{...options,timeLimit:90}});assert.notEqual(a.requestHash,b.requestHash);
@@ -336,4 +338,25 @@ test('rapid activation retains the bound timer while competitive activation rema
   const body={...fixed,history_token:context.historyToken,incarnation:'d'.repeat(64),epoch:7,authorization_deadline:s.now()+30000,protocol_version:1},receipt={...body,body_hash:await frDigest(body),authorized_at:s.now()};
   if(mode==='rapid'){const r=await s.service.activate(identity,receipt);assert.equal(r.game.startTime,s.now()+3000);assert.equal(r.game.deadline,s.now()+63000);assert.equal(r.game.originalTimeLimit,60);}else{const writes=s.store.writes;await assert.rejects(s.service.activate(identity,receipt),/Competitive/);assert.equal(s.store.writes,writes);}
  }
+});
+
+test('authorized Rapid FRQ activation binds question format, countdown, private contract and issued mode rules',async()=>{
+ const s=await setup(),source=await freeResponseFixture();
+ const questions=await freeResponseQuestions([source.record],source.admissions);
+ s.store.docs.set('users/alice',{uid:'alice',rating:0});
+ const request={mode:'rapid',category:'differentiation',difficulty:'easy',count:1,questionMix:{multipleChoice:0,freeResponse:1,order:'frq-first'},options:{timeLimit:60}};
+ const identity=await roundIdentity('alice','rapid_frq_operation',request);
+ await s.service.prepare(identity,{questions,relaxation:'none'},await s.token(),policy);
+ const fixed=await s.service.readAuthorizationIdentity(identity),context=await s.service.readForAuthorization(identity);
+ const {frDigest}=await import('../lib/bank/free-response-record.mjs');
+ const body={...fixed,history_token:context.historyToken,incarnation:'d'.repeat(64),epoch:7,authorization_deadline:s.now()+30000,protocol_version:1};
+ const receipt={...body,body_hash:await frDigest(body),authorized_at:s.now()};
+ const active=await s.service.activate(identity,receipt);
+ assert.equal(active.game.freeResponseModeVersion,1);assert.equal(active.game.responseFormat,'free-response');
+ assert.equal(active.game.startTime,s.now()+3000);assert.equal(active.game.deadline,s.now()+63000);
+ assert.deepEqual(active.game.questionMix,request.questionMix);assert.equal(active.game.questions[0].freeResponse,undefined);
+ assert.deepEqual(s.store.docs.get('replayContent/'+identity.id).questions,questions);
+ const games=createServerGames(s.store,s.now);s.advance(3000);
+ const answered=await games.act('alice',identity.id,'fr-submit',{index:0,source:'x+x',requestId:'authorized_rapid_answer'});
+ assert.equal(answered.answer.correct,true);assert.equal(answered.game.status,'finished');
 });

@@ -12,6 +12,7 @@ import {freeResponseQuestions} from '../lib/server/free-response-questions.mjs';
 import {freeResponseFixture} from './fixtures/free-response.mjs';
 import {JointSelectionError} from '../lib/server/joint-selection-error.mjs';
 import {recordExposures} from '../lib/bank/exposure.ts';
+import {competitiveIdentity} from '../lib/server/competitive-lifecycle.ts';
 const clone=x=>structuredClone(x);
 class MemoryStore {
  docs=new Map();writes=0;retry=0;tail=Promise.resolve();beforeTransaction=null;
@@ -106,10 +107,124 @@ test('creation kill switch does not change existing FR reader/grader availabilit
 });
 test('drafts isolate owner, round, revision and contract, and unsafe source stays unrendered',()=>{
  const data=new Map(),storage={getItem:k=>data.get(k)||null,setItem:(k,v)=>data.set(k,v),removeItem:k=>data.delete(k)},scope={uid:'alice',roundId:'round',problemId:'p',problemRevision:1,contentHash:'h',contractHash:'c'};
- writeDraft(storage,scope,{source:'\\unknown{x}',mode:'raw'});assert.equal(readDraft(storage,scope).source,'\\unknown{x}');for(const patch of [{uid:'bobby'},{roundId:'other'},{problemRevision:2},{contractHash:'new'}])assert.equal(readDraft(storage,{...scope,...patch}),null);assert.ok(entrySafety('\\unknown{x}'));assert.ok(entrySafety('\\htmlData{onclick=evil}{x}'));assert.equal(entrySafety('\\begin{pmatrix}1&0\\\\0&1\\end{pmatrix}'),null);clearDraft(storage,scope);assert.equal(readDraft(storage,scope),null);
+ writeDraft(storage,scope,{source:'\\unknown{x}',mode:'raw'});assert.equal(readDraft(storage,scope).source,'\\unknown{x}');for(const patch of [{uid:'bobby'},{roundId:'other'},{problemRevision:2},{contractHash:'new'}])assert.equal(readDraft(storage,{...scope,...patch}),null);assert.equal(entrySafety('\\unknown{x}'),null);assert.ok(entrySafety('\\htmlData{onclick=evil}{x}'));assert.equal(entrySafety('\\begin{pmatrix}1&0\\\\0&1\\end{pmatrix}'),null);clearDraft(storage,scope);assert.equal(readDraft(storage,scope),null);
 });
 
 function mcQuestion(i=0){return {problemId:`mc_fixture_${i}`,problemRevision:1,contentHash:`mc_content_${i}`,lineageId:`mc_lineage_${i}`,familyId:`mc_family_${i}`,constructionFamilyId:`mc_family_${i}`,bankRelease:'fixture_only',choiceOrder:['a','b','c','d'],latexProblem:'1+1',options:['2','3','4','5'],correctIndex:0,explanation:['1+1=2'],topic:'integration',difficulty:'easy',context:{assumptions:['real'],subtopic:'fixture',techniqueTags:['fixture'],parameters:{}}};}
+
+// These isolated game-service fixtures use the existing private-room protocol.
+// The catalog-window tests separately exercise the physical D1/Firestore fence.
+async function modeSetup(mode,{questions=[question(),mcQuestion()],settings={winCondition:'time_limit',targetScore:2,timeLimit:90,penalties:true}}={}){
+ const store=new MemoryStore();let clock=1000000;const games=createServerGames(store,()=>clock);
+ for(const uid of ['alice','bobby','outsider'])await games.profile(uid,{});
+ const mix={multipleChoice:questions.filter(q=>q.responseFormat!=='free-response').length,freeResponse:questions.filter(q=>q.responseFormat==='free-response').length,order:'frq-first'};
+ const options=mode==='rapid'?{timeLimit:90}:mode==='pvp'?{visibility:'private'}:{visibility:'private',settings};
+ const identity=mode==='rapid'?undefined:await competitiveIdentity('alice','mixed-room-operation',{mode,category:'integration',difficulty:'easy',count:questions.length,questionMix:mix,roomOptions:options});
+ const set=await games.storeQuestions('alice',mode,'integration','easy',questions,'none',undefined,mix,await selectionHistoryToken({}),true,identity);
+ await games.createGame('alice',set.questionSetId,mode,options);
+ if(mode!=='rapid'){
+  await games.act('bobby',set.questionSetId,'join',{mode,seatOperationId:'guest-visit-operation'});
+  if(mode==='multiplayer')await games.act('alice',set.questionSetId,'start');
+ }
+ return {store,games,id:set.questionSetId,advance:ms=>clock+=ms,now:()=>clock,raw:()=>store.get(`gameSecrets/${set.questionSetId}`)};
+}
+
+for(const mode of ['pvp','multiplayer'])test(`${mode} preserves one mixed set, per-player attempts, hidden solutions and exact-once settlement`,async()=>{
+ const s=await modeSetup(mode);s.advance(3000);
+ const initial=await s.raw(),order=initial.questions.map(q=>q.problemId);
+ assert.equal(initial.freeResponseModeVersion,1);assert.deepEqual(initial.players,['alice','bobby']);
+ for(const uid of initial.players){
+  const view=await s.games.act(uid,s.id,'view');assert.deepEqual(view.game.questions.map(q=>q.problemId),order);
+  assert.deepEqual(view.progress.reviews,{});assert.equal(view.game.questions[0].freeResponse,undefined);
+  assert.equal((await s.store.get(`bankRecent/${uid}`)).reservations.length,2);
+ }
+ await assert.rejects(s.games.act('outsider',s.id,'fr-submit',{index:0,source:'1/2',requestId:'outsider_request'}),e=>e.status===403);
+ await assert.rejects(s.games.act('alice',s.id,'fr-reveal',{index:0,requestId:'early_reveal'}),e=>e.status===409);
+ await assert.rejects(s.games.act('alice',s.id,'answer',{index:1,selectedOption:0}),e=>e.status===409);
+ const neutral=await s.games.act('alice',s.id,'fr-submit',{index:0,source:'z',requestId:'neutral_answer'});
+ assert.equal(neutral.answer,null);assert.equal(neutral.game.scores.alice,0);assert.equal(neutral.progress.freeResponseSummary.ungradedSubmissions,1);
+ assert.equal((await s.games.act('bobby',s.id,'view')).progress.freeResponseSummary.ungradedSubmissions,0);
+ s.store.retry=3;
+ await Promise.all(['alice','bobby'].map(uid=>s.games.act(uid,s.id,'fr-submit',{index:0,source:'1/2',requestId:'shared_request_id'})));
+ const first=await s.games.act('alice',s.id,'view');assert.deepEqual(first.progress.reviews,{});
+ assert.equal(first.progress.freeResponseSummary.graded,1);assert.equal(first.progress.freeResponseSummary.ungradedSubmissions,1);
+ assert.equal((await s.games.act('bobby',s.id,'view')).progress.freeResponseSummary.ungradedSubmissions,0);
+ for(const uid of ['alice','bobby']){
+  const retries=await Promise.all([0,1].map(()=>s.games.act(uid,s.id,'fr-submit',{index:0,source:'1/2',requestId:'shared_request_id'})));
+  assert(retries.every(result=>result.duplicate));assert.equal((await s.store.get(`users/${uid}`)).xp,10);
+ }
+ const alice=await s.games.act('alice',s.id,'answer',{index:1,selectedOption:0});
+ assert.equal(alice.game.status,'active');assert.deepEqual(alice.progress.reviews,{});
+ const bob=await s.games.act('bobby',s.id,'answer',{index:1,selectedOption:1});
+ assert.equal(bob.game.status,'finished');assert.equal(bob.progress.reviews[0].canonicalAnswer,'1/2');
+ const ended=await s.raw();assert.deepEqual(ended.questions.map(q=>q.problemId),order);
+ for(const uid of ended.players){
+  const profile=await s.store.get(`users/${uid}`);assert.equal(profile.freeResponseStats.rounds,1);assert.equal(profile.freeResponseStats.graded,1);
+  assert.equal(profile.answeredQuestions,1);assert.equal(profile.gamesPlayed,1);assert.equal(ended.receipts[uid].statisticsKind,'mixed');assert(profile.rating>=0);
+ }
+ assert.deepEqual(ended.frAttemptCountsByPlayer,{alice:{0:2},bobby:{0:1}});assert.equal(ended.frAttemptCounts,undefined);
+ assert(!JSON.stringify(publicGame(ended)).includes('neutral_answer'));
+ const manifest=await s.store.get(`replayManifests/${s.id}`);assert.equal(manifest.settings.freeResponseModeVersion,1);
+ const events=[...s.store.docs].filter(([key])=>key.startsWith(`replayServer/${s.id}_`)).flatMap(([,chunk])=>chunk.events);
+ assert.equal(events.filter(e=>e.type==='answer_ungraded'&&e.playerId==='alice').length,1);
+ assert.equal(events.filter(e=>e.type==='answer_ungraded'&&e.playerId==='bobby').length,0);
+ assert.equal(events.filter(e=>e.type==='answer_finalized').length,2);assert.equal(events.filter(e=>e.type==='round_end').length,1);
+ const saved=clone([...s.store.docs]);await s.games.act('alice',s.id,'complete');await s.games.act('bobby',s.id,'claim');assert.deepEqual([...s.store.docs],saved);
+});
+
+test('Rapid applies the same wrong-answer clock penalty to FRQ and settles a deadline-crossing penalty once',async()=>{
+ const s=await modeSetup('rapid');
+ await assert.rejects(s.games.act('alice',s.id,'fr-submit',{index:0,source:'1/2',requestId:'before_countdown'}),e=>e.status===409);
+ s.advance(3000);const initial=await s.raw();
+ const neutral=await s.games.act('alice',s.id,'fr-submit',{index:0,source:'z',requestId:'neutral_rapid'});
+ assert.equal(neutral.answer,null);assert.equal(neutral.game.deadline,initial.deadline);
+ s.advance(88000);
+ const wrong=await s.games.act('alice',s.id,'fr-submit',{index:0,source:'1',requestId:'wrong_rapid'});
+ assert.equal(wrong.answer.correct,false);assert.equal(wrong.game.deadline,initial.deadline-5000);
+ assert.equal(wrong.game.status,'finished');assert.equal(wrong.game.logicalEndAt,s.now());assert.equal(wrong.game.scores.alice,0);
+ const saved=clone([...s.store.docs]);const retry=await s.games.act('alice',s.id,'fr-submit',{index:0,source:'1',requestId:'wrong_rapid'});
+ assert.equal(retry.duplicate,true);assert.deepEqual([...s.store.docs],saved);
+});
+
+test('late FRQ input settles an expired Rapid round without grading, exposure, rewards or a fictitious answer',async()=>{
+ const s=await modeSetup('rapid');const initial=await s.raw();s.advance(93000);
+ const result=await s.games.act('alice',s.id,'fr-submit',{index:0,source:'1/2',requestId:'late_rapid'});
+ assert.equal(result.game.status,'finished');assert.equal(result.game.logicalEndAt,initial.deadline);assert.equal(result.answer,null);
+ assert.equal((await s.store.get('users/alice')).xp,0);assert.equal((await s.raw()).answers.alice,undefined);
+ assert.equal(await s.store.get(`frSubmissions/alice_${s.id}_late_rapid`),null);
+ assert((await s.store.get('bankRecent/alice')).exposures.every(e=>e.stage==='issued'));
+});
+
+test('new mixed Rapid rounds withhold solutions and reject reveal until the whole timed round finishes',async()=>{
+ const s=await modeSetup('rapid');s.advance(3000);
+ await assert.rejects(s.games.act('alice',s.id,'fr-reveal',{index:0,requestId:'rapid_early_reveal'}),e=>e.status===409);
+ const first=await s.games.act('alice',s.id,'fr-submit',{index:0,source:'1/2',requestId:'rapid_saved_answer'});
+ assert.equal(first.answer.correct,true);assert.equal(first.game.status,'active');assert.deepEqual(first.progress.reviews,{});
+ assert.deepEqual((await s.store.get(`games/${s.id}/reviews/alice`)).reviews,{});
+ const done=await s.games.act('alice',s.id,'answer',{index:1,selectedOption:0});assert.equal(done.game.status,'finished');
+ assert.equal(done.progress.reviews[0].canonicalAnswer,'1/2');assert.equal(done.progress.reviews[1].correctIndex,0);
+});
+
+test('competitive FRQ skip is neutral and a final FRQ reaches the configured target with one settlement',async()=>{
+ const s=await modeSetup('multiplayer',{settings:{winCondition:'first_to_n',targetScore:1,timeLimit:90,penalties:true}});
+ const skipped=await s.games.act('alice',s.id,'fr-skip',{index:0,requestId:'neutral_skip'});
+ assert.equal(skipped.answer.correct,undefined);assert.equal(skipped.game.scores.alice,0);assert.deepEqual(skipped.progress.reviews,{});
+ const done=await s.games.act('bobby',s.id,'fr-submit',{index:0,source:'1/2',requestId:'target_answer'});
+ assert.equal(done.game.status,'finished');assert.equal(done.game.endReason,'target_reached');assert.equal(done.game.scores.bobby,1);
+ const alice=await s.store.get('users/alice');assert.equal(alice.freeResponseStats.graded,undefined);assert.equal(alice.freeResponseStats.skipped,1);assert.equal(alice.answeredQuestions,0);
+});
+
+test('a new competitive FRQ round requires its saved mode policy, and one player cannot consume another retry allowance',async()=>{
+ const s=await modeSetup('pvp');s.advance(3000);
+ for(let i=0;i<16;i++){
+  if(i===12)s.advance(60001);
+  await s.games.act('alice',s.id,'fr-submit',{index:0,source:'z',requestId:`invalid_player_${i}`});
+ }
+ await assert.rejects(s.games.act('alice',s.id,'fr-submit',{index:0,source:'1/2',requestId:'limited_alice'}),e=>e.status===429);
+ const other=await s.games.act('bobby',s.id,'fr-submit',{index:0,source:'1/2',requestId:'unlimited_bobby'});assert.equal(other.answer.correct,true);
+ const game=await s.raw();delete game.freeResponseModeVersion;s.store.docs.set(`gameSecrets/${s.id}`,game);
+ const writes=s.store.writes;await assert.rejects(s.games.act('alice',s.id,'fr-skip',{index:0,requestId:'unbound_mode'}),e=>e.status===409);assert.equal(s.store.writes,writes);
+});
 test('mixed rounds preserve configuration and settle separate stats for either last-question format',async()=>{
  for(const order of ['mcq-first','frq-first']){
   const store=new MemoryStore(),games=createServerGames(store,()=>1000000);await games.profile('alice',{});
@@ -154,7 +269,7 @@ test('configured API validates mix, persists requested order and requires joint 
  }
  assert.equal(jointCalls,3);assert.equal(mcCalls,0);assert.equal(frCalls,0);
  const mix={multipleChoice:1,freeResponse:1,order:'uniform'};
- for(const extra of [{count:3},{mode:'rapid'},{responseFormat:'free-response'}])assert.equal((await call(mix,extra)).status,400);
+ for(const extra of [{count:3},{mode:'rapid',questionMix:{...mix,freeResponse:-1}},{responseFormat:'free-response'}])assert.equal((await call(mix,extra)).status,400);
  assert.equal((await call(mix,{}, {selectMixed:undefined})).status,409);assert.equal((await call(mix,{}, {freeResponseEnabled:false})).status,409);assert.equal(jointCalls,3);
  assert.equal((await call({multipleChoice:1,freeResponse:0,order:'uniform'})).status,200);assert.equal(mcCalls,1);
  assert.equal((await call({multipleChoice:0,freeResponse:1,order:'frq-first'})).status,200);assert.equal(frCalls,1);

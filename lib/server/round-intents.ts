@@ -43,8 +43,7 @@ export async function roundIdentity(uid:string,operationId:string,value:unknown)
   check(input&&['test','rapid','pvp','multiplayer'].includes(request.mode),'Choose a supported round configuration.');
   check(request.tag===undefined||typeof request.tag==='string'&&/^[a-z][a-z0-9-]{1,63}$/.test(request.tag),'Invalid topic filter.');
   check(request.responseFormat===undefined||['multiple-choice','free-response'].includes(request.responseFormat),'Invalid answer format.');
-  if(request.questionMix!==undefined)check(request.mode==='test'&&request.responseFormat===undefined&&validQuestionMix(request.questionMix,request.count),'Invalid question mix.');
-  if(request.responseFormat==='free-response')check(request.mode==='test','Free response is available only in individual Test practice.');
+  if(request.questionMix!==undefined)check(request.responseFormat===undefined&&validQuestionMix(request.questionMix,request.count),'Invalid question mix.');
   // Bind meaningful mode options at preparation, including timed and shared
   // rounds. Irrelevant options are rejected, not silently rebound at activation.
   const options=request.options??{};

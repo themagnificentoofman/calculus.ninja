@@ -30,6 +30,7 @@ This policy does not grant merge, deployment, messaging, spending, or scientific
 
 ## Global public-copy policy — November 11, 2026
 
+- Shared settings use one label owner across game modes and their setup, lobby, recovery, history and replay screens. Follow the [writing guide](docs/engineering/WRITING.md) for canonical terms; the mixed-topic round selection is **Mixed Topics**. Preserve stored codes and distinguish an unrestricted list filter from a mixed-topic round.
 - Everything displayed on the website must be clean and suitable for players. This applies globally: pages, lessons, hints, solutions, settings, gameplay, replay analysis, Help, Contact Us, dialogs, empty states, notices and error messages.
 - Keep development and drafting artifacts out of displayed copy: milestone labels, internal review/admission states, generator or template implementation details, source-code or schema notes, fixture/test text, TODOs, placeholders and author/reviewer instructions. Keep these in private documentation and evidence.
 - Explain real user-facing limits plainly and accurately. Do not hide an unavailable feature or unsupported answer form, claim draft content is approved, or remove required source credits, problem/revision identifiers or a useful Legacy label merely to make the text look finished.
