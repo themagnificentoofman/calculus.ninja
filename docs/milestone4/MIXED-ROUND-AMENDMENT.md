@@ -28,3 +28,31 @@ New non-Test rounds containing FRQs record `freeResponseModeVersion: 1`, separat
 Keep a single transaction path for settlement after either answer format, time expiry, recovery and the final question. Actual graded MCQ and FRQ answers participate in the existing competitive scoring and rating rules, while accuracy statistics remain separate by format. Preserve rating floors and existing inactivity rules. Only actual graded answers supply correctness evidence; neutral attempts, skips and reveals are excluded from graded accuracy and topic-rating comparisons. Retried submissions recover the original receipt before any new grade or reward. Replays use the saved source, verdict, order and event timing without regrading.
 
 Verify the real creation, join, invitation, submission, view and replay boundaries. Cover mixed and single-format rounds, both competitors on the same index, stale or changed request identities, concurrent final submissions, duplicate acknowledgements, timed expiry, unavailable pools and early solution requests. Local fixtures establish only their stated scope; the changed creation policy and private release profile require their normal qualification before deployment.
+
+## Gameplay progress
+
+The December 7, 2026 follow-up replaces the specialized home free-response card with a gameplay overview. It shows separate multiple-choice and free-response rings, practice days, current practice streak and best practice streak. It adds no correctness streak, quests, achievements, topic widget or Study progress. The existing topic XP panel remains separate.
+
+The rings use the existing format-specific graded-answer counters. A ring shows correct and incorrect answers and their total, not distinct problems or all submissions. Neutral submissions, skips and reveals are outside the accuracy denominator. An empty denominator has no measured accuracy. Missing or malformed statistics must not be presented as measured zeroes. Preserve historical counters and outcomes without regrading or inferring missing answers.
+
+Correct answers in either format award the same ordinary difficulty XP to both total XP and the problem's topic XP, through the existing accepted-answer transaction. The overview introduces no XP multiplier, streak reward or change to ratings. A mixed-topic round still awards each answer's XP to that answer's actual topic.
+
+### Practice days and streaks
+
+Use one private, constant-size `gameplayActivity` aggregate on the existing user profile. Version 1 records UTC calendar days and the first tracked server acceptance time, most recent practice day, total tracked practice days, current run ending on that day and best run. Missing tracking means tracking has not started; it does not mean the player has never practiced. Show the tracking start date even after the first new answer. Preserve malformed or unknown versions without updating them or blocking an otherwise valid answer, grade or XP; their activity display remains unavailable. This keeps older binaries compatible with a later aggregate version without silently resetting history.
+
+| Event | Counts as practice? |
+| --- | --- |
+| Newly accepted multiple-choice answer, correct or incorrect | Yes |
+| Newly accepted, nonblank free-response submission graded correct or incorrect | Yes |
+| Newly accepted, nonblank free-response submission saved as unsupported or indeterminate | Yes; its grade, score and XP remain neutral |
+| Invalid or empty input, skip or reveal | No |
+| Rejected, late or duplicate submission; recovery of an earlier receipt | No |
+| Login, presence, lobby, round creation, passive settlement, replay or delayed recording upload | No |
+| Study Guide visit, learner mark or other study activity | No |
+
+Update only the submitting player's aggregate in the successful answer transaction, using the same server acceptance timestamp as its saved answer or submission receipt. Do not count other participants during match settlement. A first qualifying day initializes one practice day and a one-day streak. Another answer on the same day changes neither. The next day extends the run; a later day after a gap begins a new one. Older observations never rewind or add a day. Transaction retries and concurrent answers must preserve exactly one count per UTC day.
+
+The displayed current streak remains active when the last practice day is today or yesterday in UTC; otherwise it is zero. The total and best run remain saved. Refresh the display across UTC midnight and when the page resumes. Do not use the browser's timezone or a client timestamp to award activity, and explain the UTC day boundary to players.
+
+Start tracking only with new qualifying submissions. Do not backfill from presence, capped game lists, decaying exposure caches or partial replay evidence. Keep the aggregate private, reject client profile writes to it, and reuse the current profile transaction and subscription without a new collection, scan, database request or gameplay model call.

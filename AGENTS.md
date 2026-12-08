@@ -59,6 +59,12 @@ This policy does not grant merge, deployment, messaging, spending, or scientific
 - Use consistent, text-labeled markings for module progress, problem progress and reading progress. Distinguish learner-set marks from verified grades, difficulty and editorial recommendations. Give each mark an accessible name and a visual cue that works without color or hover. Changing a study mark never grants credit, XP, rating or mastery.
 - Base editorial marks on an explicit curriculum judgment or documented evidence. Use external guides as design references. Check applicable reuse terms and record attribution and modifications for any material incorporated.
 
+## Gameplay progress
+
+- Keep multiple-choice and free-response accuracy separate, using their recorded graded answers. Both formats award the same ordinary XP to the account and the answered problem's topic. Follow the [gameplay progress contract](docs/milestone4/MIXED-ROUND-AMENDMENT.md#gameplay-progress) for qualifying activity and UTC day boundaries.
+- Practice days and streaks measure actual gameplay participation. Study visits and marks, presence, round creation, replay and duplicate submissions cannot advance them. Do not infer earlier practice days from incomplete history or treat missing tracking as zero lifetime activity.
+- Keep the home overview focused on answer-format rings and practice activity. Preserve the separate topic XP panel; do not add correctness streaks, quests, achievements or Study progress to this overview. Use text labels and counts alongside ring colors, and distinguish an empty history from unavailable statistics.
+
 ## Production QA data
 
 - Run test users and fixtures in isolated emulators or the namespaced runtime QA store. Use a reserved fixture identity when a hosted end-to-end check needs the real sign-in provider. Keep its public player profile out of discovery and ranking on every write path.

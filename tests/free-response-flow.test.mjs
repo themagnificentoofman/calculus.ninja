@@ -71,6 +71,72 @@ test('ungraded retries keep solutions private; graded settlement and XP are once
  const record=await s.store.get(`gameSecrets/${s.id}`),publicText=JSON.stringify(publicGame(record));for(const key of ['source','interpretation','contractHash','frSubmissions'])assert.equal(publicText.includes(`"${key}"`),false);
  const profile=await s.store.get('users/alice');assert.deepEqual(profile.freeResponseStats,{ungraded:1,finalized:1,graded:1,correct:1});
 });
+test('profile presence, views, invalid FR input and skip/reveal do not create practice days', async () => {
+ const s = await setup();
+ await s.games.profile('alice', {});
+ await s.games.act('alice', s.id, 'view');
+ for (const [i, source] of ['', '   ', '1+'].entries()) {
+  const result = await s.games.act('alice', s.id, 'fr-submit', {index: 0, source, requestId: 'invalid_activity_' + i});
+  assert.equal(result.verdict.outcome, 'invalid');
+  assert.equal((await s.store.get('users/alice')).gameplayActivity, undefined);
+ }
+ await s.games.act('alice', s.id, 'fr-skip', {index: 0, requestId: 'skipped_activity'});
+ await s.games.act('alice', s.id, 'fr-reveal', {index: 1, requestId: 'revealed_activity'});
+ const profile = await s.store.get('users/alice');
+ assert.equal(profile.gameplayActivity, undefined);
+ assert.equal(profile.xp, 0);
+ assert.equal(profile.freeResponseStats.graded, undefined);
+});
+test('neutral nonblank FR submissions record practice without a grade, and old receipts cannot refresh it', async () => {
+ const s = await setup(), firstAt = s.now();
+ const unsupported = {index: 0, source: 'z', requestId: 'unsupported_activity'};
+ const first = await s.games.act('alice', s.id, 'fr-submit', unsupported);
+ assert.equal(first.verdict.outcome, 'unsupported');
+ const firstActivity = (await s.store.get('users/alice')).gameplayActivity;
+ assert.equal(firstActivity.firstTrackedAt, firstAt);
+ assert.equal((await s.store.get(`frSubmissions/alice_${s.id}_${unsupported.requestId}`)).at, firstAt);
+ s.advance(86_400_000);
+ assert.equal((await s.games.act('alice', s.id, 'fr-submit', unsupported)).duplicate, true);
+ assert.deepEqual((await s.store.get('users/alice')).gameplayActivity, firstActivity);
+ const indeterminate = await s.games.act('alice', s.id, 'fr-submit', {index: 0, source: '9'.repeat(65), requestId: 'indeterminate_activity'});
+ assert.equal(indeterminate.verdict.outcome, 'indeterminate');
+ const profile = await s.store.get('users/alice');
+ assert.equal(profile.gameplayActivity.practiceDays, 2);
+ assert.equal(profile.gameplayActivity.currentStreak, 2);
+ assert.equal(profile.gameplayActivity.firstTrackedAt, firstAt);
+ assert.equal(profile.freeResponseStats.graded, undefined);
+ assert.equal(profile.xp, 0);
+ assert.deepEqual(indeterminate.progress.answers, {});
+});
+test('historical totals are not activity backfill, and unavailable activity records cannot block answer credit', async () => {
+ for (const saved of [undefined, null, {version: 2, retainedHistory: ['future-record']}, {version: 1, practiceDays: 99}]) {
+  const s = await setup(1), prior = await s.store.get('users/alice');
+  const profile = {...prior, answeredQuestions: 18, correctAnswers: 12, xp: 150, topicXp: {integration: 150}};
+  if (saved !== undefined) profile.gameplayActivity = saved;
+  s.store.docs.set('users/alice', profile);
+  await s.games.act('alice', s.id, 'view');
+  assert.deepEqual((await s.store.get('users/alice')).gameplayActivity, saved);
+  const result = await s.games.act('alice', s.id, 'fr-submit', {index: 0, source: '1/2', requestId: 'continued_activity'});
+  const after = await s.store.get('users/alice');
+  assert.equal(result.answer.correct, true);
+  assert.equal(after.xp, 160);
+  assert.equal(after.topicXp.integration, 160);
+  if (saved === undefined) {
+   assert.equal(after.gameplayActivity.practiceDays, 1);
+   assert.equal(after.gameplayActivity.firstTrackedAt, result.answer.acceptedAt);
+  } else assert.deepEqual(after.gameplayActivity, saved);
+ }
+});
+test('profile API cannot forge private gameplay activity', async () => {
+ const s = await setup(), before = await s.store.get('users/alice');
+ const api = createGameApi({store: s.store, now: s.now, verify: async () => ({sub: 'alice'}),
+  select: async () => {throw Error('Unexpected selection');}, quota: async () => true});
+ const response = await api('profile', new Request('https://test.invalid/api/profile', {method: 'POST',
+  headers: {authorization: 'Bearer alice', 'content-type': 'application/json'},
+  body: JSON.stringify({patch: {gameplayActivity: {version: 1, practiceDays: 999}}})}));
+ assert.equal(response.status, 400);
+ assert.deepEqual(await s.store.get('users/alice'), before);
+});
 test('skip/reveal and submit race settles once, records exposure without false wrong answers',async()=>{
  const s=await setup(1);
  const results=await Promise.all([s.games.act('alice',s.id,'fr-reveal',{index:0,requestId:'reveal_answer'}),s.games.act('alice',s.id,'fr-submit',{index:0,source:'1/2',requestId:'racing_answer'})]);
@@ -118,16 +184,93 @@ async function modeSetup(mode,{questions=[question(),mcQuestion()],settings={win
  const store=new MemoryStore();let clock=1000000;const games=createServerGames(store,()=>clock);
  for(const uid of ['alice','bobby','outsider'])await games.profile(uid,{});
  const mix={multipleChoice:questions.filter(q=>q.responseFormat!=='free-response').length,freeResponse:questions.filter(q=>q.responseFormat==='free-response').length,order:'frq-first'};
- const options=mode==='rapid'?{timeLimit:90}:mode==='pvp'?{visibility:'private'}:{visibility:'private',settings};
- const identity=mode==='rapid'?undefined:await competitiveIdentity('alice','mixed-room-operation',{mode,category:'integration',difficulty:'easy',count:questions.length,questionMix:mix,roomOptions:options});
+ const solo=['test','rapid'].includes(mode);
+ const options=mode==='test'?{}:mode==='rapid'?{timeLimit:90}:mode==='pvp'?{visibility:'private'}:{visibility:'private',settings};
+ const identity=solo?undefined:await competitiveIdentity('alice','mixed-room-operation',{mode,category:'integration',difficulty:'easy',count:questions.length,questionMix:mix,roomOptions:options});
  const set=await games.storeQuestions('alice',mode,'integration','easy',questions,'none',undefined,mix,await selectionHistoryToken({}),true,identity);
  await games.createGame('alice',set.questionSetId,mode,options);
- if(mode!=='rapid'){
+ if(!solo){
   await games.act('bobby',set.questionSetId,'join',{mode,seatOperationId:'guest-visit-operation'});
   if(mode==='multiplayer')await games.act('alice',set.questionSetId,'start');
  }
  return {store,games,id:set.questionSetId,advance:ms=>clock+=ms,now:()=>clock,raw:()=>store.get(`gameSecrets/${set.questionSetId}`)};
 }
+
+test('an accepted incorrect MCQ starts activity; rejection and tomorrow’s duplicate do not', async () => {
+ const s = await modeSetup('test', {questions: [mcQuestion(0), mcQuestion(1)]});
+ await assert.rejects(s.games.act('alice', s.id, 'answer', {index: 1, selectedOption: 0}), error => error.status === 409);
+ assert.equal((await s.store.get('users/alice')).gameplayActivity, undefined);
+ const request = {index: 0, selectedOption: 1, requestId: 'wrong_mc_activity'};
+ const wrong = await s.games.act('alice', s.id, 'answer', request);
+ assert.equal(wrong.answer.correct, false);
+ const first = (await s.store.get('users/alice')).gameplayActivity;
+ assert.equal(first.firstTrackedAt, wrong.answer.acceptedAt);
+ assert.equal(first.practiceDays, 1);
+ assert.equal((await s.store.get('users/alice')).xp, 0);
+ s.advance(86_400_000);
+ assert.equal((await s.games.act('alice', s.id, 'answer', request)).duplicate, true);
+ assert.deepEqual((await s.store.get('users/alice')).gameplayActivity, first);
+ const next = await s.games.act('alice', s.id, 'answer', {index: 1, selectedOption: 0, requestId: 'next_mc_activity'});
+ const after = await s.store.get('users/alice');
+ assert.equal(after.gameplayActivity.practiceDays, 2);
+ assert.equal(after.gameplayActivity.currentStreak, 2);
+ assert.equal(after.gameplayActivity.firstTrackedAt, first.firstTrackedAt);
+ assert.equal(after.gameplayActivity.lastPracticeDay, Math.floor(next.answer.acceptedAt / 86_400_000));
+});
+
+test('a transaction retry crossing UTC midnight records the successful acceptance time for either format', async () => {
+ for (const freeResponse of [false, true]) {
+  const s = await modeSetup('test', {questions: [freeResponse ? question() : mcQuestion()]});
+  s.advance(86_400_000 - 1 - s.now());
+  const transaction = s.store.transaction.bind(s.store);
+  s.store.retry = 1;
+  s.store.transaction = (callback, ...rest) => transaction(async tx => {
+   const result = await callback(tx);
+   s.advance(1); // The first callback's writes are discarded by this fixture.
+   return result;
+  }, ...rest);
+  const result = await s.games.act('alice', s.id, freeResponse ? 'fr-submit' : 'answer', {
+   index: 0, requestId: 'retry_midnight_answer', ...(freeResponse ? {source: '1/2'} : {selectedOption: 0}),
+  });
+  const activity = (await s.store.get('users/alice')).gameplayActivity;
+  assert.equal(result.answer.acceptedAt, 86_400_000);
+  assert.equal(activity.firstTrackedAt, result.answer.acceptedAt);
+  assert.equal(activity.lastPracticeDay, 1);
+  assert.equal(activity.practiceDays, 1);
+  if (freeResponse) assert.equal((await s.store.get(`frSubmissions/alice_${s.id}_retry_midnight_answer`)).at, activity.firstTrackedAt);
+ }
+});
+
+for (const mode of ['test', 'rapid', 'pvp', 'multiplayer']) test(`${mode}: both formats award ordinary topic XP and one day of activity across retries`, async () => {
+ const s = await modeSetup(mode);
+ s.advance(3000);
+ const prior = await s.store.get('users/alice');
+ s.store.docs.set('users/alice', {...prior, xp: 7, topicXp: {integration: 3, limits: 4}});
+ const request = {index: 0, source: '1/2', requestId: 'topic_xp_fr_answer'};
+ s.store.retry = 2;
+ const fr = await s.games.act('alice', s.id, 'fr-submit', request);
+ let profile = await s.store.get('users/alice');
+ assert.equal(profile.xp, 17);
+ assert.deepEqual(profile.topicXp, {integration: 13, limits: 4});
+ assert.equal(profile.gameplayActivity.firstTrackedAt, fr.answer.acceptedAt);
+ assert.equal((await s.games.act('alice', s.id, 'fr-submit', request)).duplicate, true);
+ const results = await Promise.all([0, 1].map(() => s.games.act('alice', s.id, 'answer',
+  {index: 1, selectedOption: 0, requestId: 'topic_xp_mc_answer'})));
+ assert.equal(results.filter(result => result.duplicate).length, 1);
+ profile = await s.store.get('users/alice');
+ assert.equal(profile.xp, 27);
+ assert.deepEqual(profile.topicXp, {integration: 23, limits: 4});
+ assert.equal(profile.answeredQuestions, 1);
+ assert.equal(profile.freeResponseStats.graded, 1);
+ assert.equal(profile.gameplayActivity.practiceDays, 1);
+ assert.equal(profile.gameplayActivity.currentStreak, 1);
+ assert.equal((await s.store.get('users_public/alice')).gameplayActivity, undefined);
+ if (['pvp', 'multiplayer'].includes(mode)) {
+  s.advance((await s.raw()).deadline - s.now());
+  await s.games.act('bobby', s.id, 'complete');
+  assert.equal((await s.store.get('users/bobby')).gameplayActivity, undefined, 'settlement does not credit an inactive competitor');
+ }
+});
 
 for(const mode of ['pvp','multiplayer'])test(`${mode} preserves one mixed set, per-player attempts, hidden solutions and exact-once settlement`,async()=>{
  const s=await modeSetup(mode);s.advance(3000);
@@ -175,6 +318,7 @@ for(const mode of ['pvp','multiplayer'])test(`${mode} preserves one mixed set, p
 test('Rapid applies the same wrong-answer clock penalty to FRQ and settles a deadline-crossing penalty once',async()=>{
  const s=await modeSetup('rapid');
  await assert.rejects(s.games.act('alice',s.id,'fr-submit',{index:0,source:'1/2',requestId:'before_countdown'}),e=>e.status===409);
+ assert.equal((await s.store.get('users/alice')).gameplayActivity,undefined);
  s.advance(3000);const initial=await s.raw();
  const neutral=await s.games.act('alice',s.id,'fr-submit',{index:0,source:'z',requestId:'neutral_rapid'});
  assert.equal(neutral.answer,null);assert.equal(neutral.game.deadline,initial.deadline);
@@ -191,6 +335,7 @@ test('late FRQ input settles an expired Rapid round without grading, exposure, r
  const result=await s.games.act('alice',s.id,'fr-submit',{index:0,source:'1/2',requestId:'late_rapid'});
  assert.equal(result.game.status,'finished');assert.equal(result.game.logicalEndAt,initial.deadline);assert.equal(result.answer,null);
  assert.equal((await s.store.get('users/alice')).xp,0);assert.equal((await s.raw()).answers.alice,undefined);
+ assert.equal((await s.store.get('users/alice')).gameplayActivity,undefined);
  assert.equal(await s.store.get(`frSubmissions/alice_${s.id}_late_rapid`),null);
  assert((await s.store.get('bankRecent/alice')).exposures.every(e=>e.stage==='issued'));
 });

@@ -134,6 +134,7 @@ test('Server-authoritative games and Firestore attack tests', {skip:!enabled,tim
    const original=await a.game(id);assert.equal(original.replayVersion,2);for(const key of ['freeResponse','expected','options','correctIndex','source','interpretation'])assert.equal(JSON.stringify(original).includes(`"${key}"`),false,key);
    const send=(index,source,requestId)=>call('games',{action:'fr-submit',gameId:id,index,source,requestId});
    const invalid=await send(0,'','invalid_source');assert.equal(invalid.verdict.outcome,'invalid');assert.deepEqual(invalid.progress.reviews,{});assert.equal((await a.profile()).xp,0);
+   assert.equal((await a.profile()).gameplayActivity,undefined);
    assert.equal((await store.get(`bankRecent/${a.uid}`)).reservations.length,2,'neutral submission preserves holds');
    const path=`frSubmissions/${a.uid}_${id}_invalid_source`;await denied(getDoc(doc(a.db,path)));await denied(getDoc(doc(outsider.db,path)));await denied(setDoc(doc(a.db,path),{outcome:'correct'}));
    await denied(getDoc(doc(a.db,`gameSecrets/${id}`)));await denied(getDoc(doc(outsider.db,`games/${id}/reviews/${a.uid}`)));
@@ -143,6 +144,8 @@ test('Server-authoritative games and Firestore attack tests', {skip:!enabled,tim
    const completed=await call('games',{action:'fr-reveal',gameId:id,index:1,requestId:'reveal_second'});assert.equal(completed.game.status,'finished');assert.deepEqual(completed.progress.freeResponseSummary,{correct:1,incorrect:0,graded:1,skipped:0,revealed:1,ungradedSubmissions:1,finalized:2,total:2});
    assert.equal((await store.get(`bankRecent/${a.uid}`)).reservations.length,0,'final exposure transfers to retained attempts without grading the reveal');
    const profile=await a.profile();assert.equal(profile.correctAnswers,0);assert.equal(profile.answeredQuestions,0);assert.equal(profile.ratedGames,0);assert.equal(profile.xp,10);
+   assert.equal(profile.topicXp.integration,10);assert.equal(profile.gameplayActivity.practiceDays,1);
+   assert.equal(profile.gameplayActivity.firstTrackedAt,results[0].answer.acceptedAt);
    const replay=createReplayApi({store,now:()=>clock,verify:async token=>identities.get(token)});
    const read=async body=>{const response=await replay(new Request('https://test.invalid/api/replay',{method:'POST',headers:{authorization:`Bearer ${a.token}`,'content-type':'application/json'},body:JSON.stringify(body)}));assert.equal(response.status,200);return response.json();};
    const recording=await loadReplay(id,read),analysis=roundAnalysis(recording);assert.equal(recording.manifest.replayVersion,2);assert.equal(analysis.overall.correct,1);assert.equal(analysis.overall.attempted,1);assert.equal(analysis.overall.revealed,1);assert.equal(analysis.overall.ungradedSubmissions,1);assert.equal(analysis.overall.accuracy,100);
@@ -346,6 +349,9 @@ test('Server-authoritative games and Firestore attack tests', {skip:!enabled,tim
       assert.equal(profile.gamesPlayed, 1);
       assert.equal(profile.answeredQuestions, 1);
       assert.equal(profile.xp, player === a ? 20 : 10);
+      assert.equal(profile.topicXp.integration, player === a ? 10 : 0);
+      assert.equal(profile.topicXp.differentiation, 10);
+      assert.equal(profile.gameplayActivity.practiceDays, 1);
       assert(profile.rating >= 0);
       assert.equal(ended.receipts[player.uid].statisticsKind, 'mixed');
       assert.equal((await store.get('bankRecent/' + player.uid)).reservations.length, 0);
@@ -396,12 +402,14 @@ test('Server-authoritative games and Firestore attack tests', {skip:!enabled,tim
       const submit = {action: 'fr-submit', gameId: id, index: 0, source: 'x', requestId: 'rapid_final_answer'};
       await a.call('games', submit, 409);
       assert.equal(await store.get(`frSubmissions/${a.uid}_${id}_${submit.requestId}`), null);
+      assert.equal((await a.profile()).gameplayActivity, undefined);
       clock = initial.startTime;
       await a.call('games', {action: 'fr-reveal', gameId: id, index: 0, requestId: 'rapid_active_reveal'}, 409);
       const neutral = await a.call('games', {...submit, source: 'z', requestId: 'rapid_neutral_answer'});
       assert.equal(neutral.answer, null);
       assert.equal(neutral.game.deadline, initial.deadline);
       assert.equal((await a.profile()).xp, 0);
+      assert.equal((await a.profile()).gameplayActivity.firstTrackedAt, clock);
       assert.deepEqual((await getDoc(doc(a.db, `games/${id}/reviews/${a.uid}`))).data().reviews, {});
       clock = initial.deadline - 1000;
       const response = await afterSixRetryableCommits(project, firestoreHost, async () => {}, db => {
@@ -436,6 +444,7 @@ test('Server-authoritative games and Firestore attack tests', {skip:!enabled,tim
       assert.equal(late.verdict, null);
       assert.equal(await store.get(`frSubmissions/${b.uid}_${lateId}_late_rapid_answer`), null);
       assert.equal((await b.profile()).xp, 0);
+      assert.equal((await b.profile()).gameplayActivity, undefined);
       assert.deepEqual(await store.get('bankRecent/' + b.uid), history);
     } finally {
       clock = at;
@@ -444,6 +453,59 @@ test('Server-authoritative games and Firestore attack tests', {skip:!enabled,tim
         else tx.delete(ROUND_CREATION_CONTROL);
       });
     }
+  });
+  await t.test('Gameplay days use committed answer time, survive a midnight lost acknowledgement and count concurrent rounds once', async () => {
+    const previousClock = clock;
+    clock = Date.parse('2026-12-08T23:59:59.999Z');
+    try {
+      const a = await actor(), id = await game(a, 'test', 'easy', 3), firstAt = clock;
+      assert.equal((await a.profile()).gameplayActivity, undefined);
+      const request = {action: 'answer', gameId: id, index: 0, selectedOption: 1, requestId: 'midnight_mc_answer'};
+      const response = await afterSixRetryableCommits(project, firestoreHost, async () => {clock += 1;}, db => {
+        const client = createGameApi({store: db, now: () => clock, quota: async () => true,
+          verify: async token => identities.get(token), select: async () => {throw Error('Unexpected selection');}});
+        return client('games', new Request('https://test.invalid/api/games', {method: 'POST',
+          headers: {authorization: 'Bearer ' + a.token, 'content-type': 'application/json'}, body: JSON.stringify(request)}));
+      }, {loseLastAcknowledgement: true});
+      const recovered = await response.json();
+      assert.equal(response.status, 200, JSON.stringify(recovered));
+      assert.equal(recovered.duplicate, true);
+      assert.equal(recovered.answer.correct, false);
+      assert.equal(recovered.answer.acceptedAt, firstAt);
+      const first = (await a.profile()).gameplayActivity;
+      assert.deepEqual(first, {version: 1, timeZone: 'UTC', firstTrackedAt: firstAt,
+        lastPracticeDay: Math.floor(firstAt / 86_400_000), practiceDays: 1, currentStreak: 1, bestStreak: 1});
+      assert.equal((await a.call('games', request)).duplicate, true);
+      assert.deepEqual((await a.profile()).gameplayActivity, first);
+
+      const secondId = await game(a, 'test', 'easy', 1);
+      await Promise.all([answer(a, id, 1), answer(a, secondId, 0)]);
+      const second = await a.profile();
+      assert.equal(second.answeredQuestions, 3);
+      assert.equal(second.correctAnswers, 2);
+      assert.equal(second.xp, 20);
+      assert.equal(second.topicXp.integration, 20);
+      assert.equal(second.gameplayActivity.practiceDays, 2);
+      assert.equal(second.gameplayActivity.currentStreak, 2);
+      assert.equal(second.gameplayActivity.firstTrackedAt, firstAt);
+      const publicProfile = (await getDoc(doc(a.db, 'users_public', a.uid))).data();
+      assert.equal(publicProfile.gameplayActivity, undefined);
+      await denied(updateDoc(doc(a.db, 'users', a.uid), {gameplayActivity: {...first, practiceDays: 999}}));
+      await a.call('profile', {patch: {gameplayActivity: {...first, practiceDays: 999}}}, 400);
+      assert.deepEqual(await a.profile(), second);
+
+      clock = Date.parse('2026-12-11T12:00:00Z');
+      assert.equal((await a.call('games', request)).duplicate, true);
+      assert.deepEqual((await a.profile()).gameplayActivity, second.gameplayActivity);
+      const final = await answer(a, id, 2, 1), profile = await a.profile();
+      assert.equal(final.answer.correct, false);
+      assert.equal(profile.xp, 20);
+      assert.equal(profile.gameplayActivity.practiceDays, 3);
+      assert.equal(profile.gameplayActivity.currentStreak, 1);
+      assert.equal(profile.gameplayActivity.bestStreak, 2);
+      assert.equal(profile.gameplayActivity.firstTrackedAt, firstAt);
+      assert.equal(profile.gameplayActivity.lastPracticeDay, Math.floor(final.answer.acceptedAt / 86_400_000));
+    } finally {clock = previousClock;}
   });
   await t.test('A retry of a multiple-choice answer recovers only the matching saved submission after contention', async () => {
     for (const scenario of ['exact', 'final', 'legacy request', 'absent', 'other option', 'other request']) {

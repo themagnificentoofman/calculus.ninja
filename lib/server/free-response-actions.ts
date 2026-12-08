@@ -7,6 +7,7 @@ import type {Verdict} from '../math-answer/versioned-contracts.ts';
 import {recordAttemptedExposures} from '../bank/exposure.ts';
 import {recordTransition} from './replay-recording.ts';
 import {calculateProblemXp,finite} from '../progression.ts';
+import {recordGameplayActivity} from '../gameplay-activity.ts';
 export class FreeResponseError extends Error {status:number;constructor(message:string,status=400){super(message);this.status=status;}}
 const fail=(message:string,status=400):never=>{throw new FreeResponseError(message,status);};
 const digest=async(value:unknown)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))),x=>x.toString(16).padStart(2,'0')).join('');
@@ -68,6 +69,7 @@ export async function actFreeResponse(deps:Dependencies,uid:string,id:string,act
   const finalization=action==='fr-skip'?'skipped':action==='fr-reveal'?'revealed':'graded';
   const outcome=verdict?.outcome,graded=action==='fr-submit'&&(outcome==='correct'||outcome==='incorrect');
   if(action==='fr-submit'){
+   if(source.trim()&&['correct','incorrect','unsupported','indeterminate'].includes(outcome||''))recordGameplayActivity(profile,at);
    tx.set(receiptPath,{uid,roundId:id,requestId:submissionId,bodyHash,index,contractHash:q.answerContractHash,outcome:verdict!,source,action,at});
    const attempts=game.freeResponseModeVersion===1?((game.frAttemptCountsByPlayer||={})[uid]||={}):(game.frAttemptCounts||={});
    attempts[index]=finite(attempts[index])+1;profile.frRecentSubmissionAt=[...recentRequests,at].slice(-12);

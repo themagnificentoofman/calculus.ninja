@@ -10,6 +10,7 @@ import { clampProfileRatings, ratingBalance } from '../rating-floor.ts';
 import { lobbyCapacity, pruneLobby, updateLobbyExpiry } from '../lobby.ts';
 import {reviewSavedQuestion} from './solution-presentation.mjs';
 import { calculateProblemXp, finite, TOPICS, type GameMode } from '../progression.ts';
+import { recordGameplayActivity } from '../gameplay-activity.ts';
 import { nextUnanswered, freeResponseSummary, type GameQuestion, type GameSession, type MatchSettings } from '../game-progress.ts';
 import { recordTransition } from './replay-recording.ts';
 import type { RoundSnapshot, RoundSelectionDiagnostics as SelectionDiagnostics } from '../bank/contracts.ts';
@@ -363,6 +364,7 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
           const p = profiles[uid], topicXp = { ...p.topicXp };
           topicXp[q.topic] = finite(topicXp[q.topic]) + xp;
           Object.assign(p, { xp: finite(p.xp) + xp, topicXp, answeredQuestions: finite(p.answeredQuestions) + 1, correctAnswers: finite(p.correctAnswers) + Number(correct) });
+          recordGameplayActivity(p, time);
           changed.add(uid); modified = true;
           if (correct) { game.timeline ||= {}; (game.timeline[uid] ||= []).push({ questionIndex: index, timeMs: answer.timeMs }); }
         }

@@ -89,7 +89,7 @@ export default function HelpPage() {
               Overall and topic ratings start at zero and cannot fall below zero. For a topic rating, only questions in that topic with graded answers from both players count. Free-response and multiple-choice answers follow the same competitive scoring and rating rules, while their accuracy statistics stay separate. Ungraded submissions and skips supply no correctness result for these comparisons. You are Unrated until your first qualifying competitive result. After that, a zero rating is Bronze.
             </p>
             <p className="text-zinc-400 mb-4 leading-relaxed">
-              Every correct answer earns 10 XP (Easy), 20 XP (Medium), 30 XP (Hard), or 50 XP (Olympiad), in every mode. There are no placement bonuses. Level L requires 100 × L² total XP: level 1 needs 100, level 2 needs 400, and level 3 needs 900. Topic levels follow the same curve.
+              Every correct multiple-choice or free-response answer earns 10 XP (Easy), 20 XP (Medium), 30 XP (Hard), or 50 XP (Olympiad), in every mode. That XP contributes to both your overall level and the answered problem's topic level, including in Mixed Topics rounds. There are no placement or streak bonuses. Level L requires 100 × L² total XP: level 1 needs 100, level 2 needs 400, and level 3 needs 900. Topic levels follow the same curve.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="flex items-center gap-4 p-4 bg-zinc-950 rounded-2xl border border-zinc-800">
@@ -141,6 +141,15 @@ export default function HelpPage() {
                   <div className="text-sm text-zinc-500 font-mono">2500+</div>
                 </div>
               </div>
+            </div>
+          </section>
+
+          <section className="bg-zinc-900/40 border border-zinc-800/50 rounded-3xl p-5 sm:p-8">
+            <h2 className="text-xl sm:text-2xl font-bold mb-4">Game progress</h2>
+            <div className="space-y-4 text-zinc-300 leading-relaxed">
+              <p>The home page has separate rings for your recorded multiple-choice and free-response answers. Each shows correct and incorrect graded answers. Ungraded submissions, skips and reveals are excluded from accuracy. These totals count answers, so answering a problem again can contribute another result.</p>
+              <p>Practice days, current streak and best streak count days when you submit an accepted gameplay answer, whether correct or incorrect. A saved free-response attempt that the checker cannot grade also counts, unless the input is empty or invalid. Skips, reveals, rejected answers and retries of an already saved submission do not add practice activity.</p>
+              <p>Days run from midnight to midnight UTC. Your current streak stays active through the day after your most recent practice day. Day tracking begins with your first new qualifying answer after this feature becomes available; earlier days are not reconstructed. Study Guide visits and marks, signing in, opening a round and watching a replay do not affect these statistics.</p>
             </div>
           </section>
 

@@ -10,8 +10,9 @@ import { doc, onSnapshot } from 'firebase/firestore';
 import { apiRequest, gameProgress } from '@/lib/game-session';
 import { OperationType, handleFirestoreError } from '@/lib/firestore-errors';
 import { authErrorMessage, createEmailAccount, connectGoogleAccount } from '@/lib/account-auth';
+import type {GameplayActivity} from '@/lib/gameplay-activity';
 
-interface UserProfile {
+export interface UserProfile {
   uid: string;
   displayName: string;
   handle?: string;
@@ -28,6 +29,7 @@ interface UserProfile {
   answeredQuestions?: number;
   correctAnswers?: number;
   freeResponseStats?: {rounds?:number;finalized?:number;graded?:number;correct?:number;skipped?:number;revealed?:number;ungraded?:number};
+  gameplayActivity?: GameplayActivity;
   createdAt: string;
   xp?: number;
   topicXp?: Record<string, number>;

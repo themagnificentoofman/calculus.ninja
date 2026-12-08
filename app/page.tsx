@@ -6,7 +6,7 @@ import { RankIcon, getRankInfo } from '@/components/RankDisplay';
 import { getXpProgress, getLevelFromXp, hasRating } from '@/lib/progression';
 
 import { GameHistory } from '@/components/GameHistory';
-import { FreeResponseStats } from '@/components/FreeResponseStats';
+import { GameProgressStats } from '@/components/GameProgressStats';
 import { WelcomeNetwork } from '@/components/WelcomeNetwork';
 
 export default function Home() {
@@ -140,7 +140,7 @@ export default function Home() {
                 </div>
               </div>
 
-              <FreeResponseStats stats={profile?.freeResponseStats}/>
+              <GameProgressStats key={user.uid} profile={profile}/>
               <GameHistory />
             </div>
 
