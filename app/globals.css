@@ -12,6 +12,7 @@
   --text-primary: #09090b;
   --text-secondary: #71717a;
   --accent-color: #10b981;
+  --text-link-color: #047857;
   --hex-color: rgba(0, 0, 0, 0.05);
 }
 
@@ -21,12 +22,40 @@
   --card-bg: #18181b;
   --text-primary: #fafafa;
   --text-secondary: #a1a1aa;
+  --text-link-color: #34d399;
   --hex-color: rgba(255, 255, 255, 0.03);
 }
 
 body {
   background-color: var(--bg-color);
   color: var(--text-primary);
+}
+
+/* One unlayered owner overrides legacy link utilities and typography defaults.
+   Explicit control groups keep button, card and primary-navigation colors. */
+a[href],
+button[data-link-style="text"] {
+  text-decoration-line: none;
+}
+
+a[href]:not([data-link-style="control"], [data-link-style="control"] *, [role="button"]),
+button[data-link-style="text"] {
+  color: var(--text-link-color);
+  text-underline-offset: 0.2em;
+}
+
+@media (hover: hover) and (pointer: fine) {
+  a[href]:not([data-link-style="control"], [data-link-style="control"] *, [role="button"]):hover,
+  button[data-link-style="text"]:hover {
+    text-decoration-line: underline;
+  }
+}
+
+/* Touch browsers can retain :hover after a tap. Only the held press underlines
+   there; keyboard focus continues to use the shared visible outline below. */
+a[href]:not([data-link-style="control"], [data-link-style="control"] *, [role="button"]):active,
+button[data-link-style="text"]:active {
+  text-decoration-line: underline;
 }
 
 /* Keep shared controls clear to keyboard and pointer users. */

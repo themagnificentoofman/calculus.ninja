@@ -1,7 +1,7 @@
 import {finishGameIfReady} from './game-results.ts';
 import type {Store,Transaction,Data} from './firestore-admin.ts';
 import type {GameSession,FreeResponseQuestion,FreeResponseAnswer} from '../game-progress.ts';
-import {nextUnanswered,freeResponseAttemptCounts} from '../game-progress.ts';
+import {nextUnanswered,freeResponseAttemptCounts,roundAnswerActionsSupported} from '../game-progress.ts';
 import {gradeAnswer} from '../math-answer/versioned-grade.mjs';
 import type {Verdict} from '../math-answer/versioned-contracts.ts';
 import {recordAttemptedExposures} from '../bank/exposure.ts';
@@ -29,6 +29,7 @@ export async function actFreeResponse(deps:Dependencies,uid:string,id:string,act
  const prepared=check(snapshot as GameSession|undefined,uid,index),q=prepared.question;
  const bodyHash=await digest({uid,id,index,problemId:q.problemId,revision:q.problemRevision,contentHash:q.contentHash,contractHash:q.answerContractHash,graderVersion:q.graderVersion,parserVersion:q.parserVersion,action,source});
  if(saved&&saved.bodyHash!==bodyHash)return fail('This submission reference was already used for different content.',409);
+ if(!saved&&!roundAnswerActionsSupported(prepared.game))return fail('This saved round uses an unavailable answer version.',409);
  const final=prepared.game.answers?.[uid]?.[index];
  const canAccept=prepared.game.status==='active'&&now()>=(prepared.game.startTime||0)&&(!prepared.game.deadline||now()<prepared.game.deadline);
  if(action==='fr-submit'&&!saved&&!final&&canAccept){
@@ -47,6 +48,9 @@ export async function actFreeResponse(deps:Dependencies,uid:string,id:string,act
   // as its declared identifiers. No client policy is accepted.
   if(await digest(question)!==binding)return fail('The saved question changed. Reload before trying again.',409);
   const old=await tx.get(receiptPath);if(old)return duplicate(game,old);
+  if(!roundAnswerActionsSupported(game))return fail('This saved round uses an unavailable answer version.',409);
+  if(action==='fr-reveal'&&Object.hasOwn(game,'mcSkipVersion'))return fail(game.mode==='test'?'Use Skip and review to finish this question without an incorrect-answer penalty.':'Use Skip and review later to continue. Solutions are available after the round ends.',409);
+  if(game.mcSkipVersion===1&&Object.entries(game.answers?.[uid]||{}).some(([savedIndex,answer])=>answer.requestId===submissionId&&(Number(savedIndex)!==index||answer.responseFormat!=='free-response')))return fail('This submission reference was already used for different content.',409);
   if(action==='fr-reveal'&&game.mode!=='test'&&game.status==='active')return fail('Solutions are available after the round ends. You can skip this question without an incorrect-answer penalty.',409);
   const settled=game.answers?.[uid]?.[index];if(settled)return {...deps.view(game,uid),answer:settled,duplicate:true,serverNow:now()};
   if(game.status!=='active'||now()<(game.startTime||0))return fail('Please use the current unfinished question.',409);

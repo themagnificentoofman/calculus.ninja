@@ -1,6 +1,7 @@
 'use client';
 import { ProblemStatement } from '@/components/ProblemStatement';
 import { FreeResponseQuestionPanel } from '@/components/FreeResponseRound';
+import { QuestionSkipControl } from '@/components/QuestionSkipControl';
 import { RoundQuestionConfig, QuestionMixSummary, type QuestionMix } from '@/components/RoundQuestionConfig';
 import { ROUND_TOPIC_OPTIONS, roundTopicLabel } from '@/lib/topic-labels.mjs';
 
@@ -15,7 +16,7 @@ import { MathDisplay } from '@/components/MathDisplay';
 import { ContentAttribution } from '@/components/ContentAttribution';
 import { SolutionSteps } from '@/components/SolutionSteps';
 import { LastAnswerReview, recordedAnswerReview, type AnsweredQuestion } from '@/components/LastAnswerReview';
-import { Users, RefreshCw, Home, Play, CheckCircle2, XCircle, ArrowRight, Swords, Info } from 'lucide-react';
+import { Users, RefreshCw, Home, Play, CheckCircle2, XCircle, SkipForward, ArrowRight, Swords, Info } from 'lucide-react';
 import {PendingRoundStart,usePendingRoundStart} from '@/components/PendingRoundStart';
 import { RankIcon, getRankInfo } from '@/components/RankDisplay';
 import { auth, db } from '@/firebase';
@@ -24,7 +25,7 @@ import { playSound } from '@/lib/sounds';
 import { hasRating } from '@/lib/progression';
 import { apiRequest, gameProgress } from '@/lib/game-session';
 import {answerSubmissionError} from '@/lib/api-request.mjs';
-import { gameStandings, nextUnanswered, type GameSession } from '@/lib/game-progress';
+import { gameStandings, nextUnanswered, reviewsWaitForRoundEnd, roundAnswerActionsSupported, type GameSession } from '@/lib/game-progress';
 import { GameResultStatus, GameSaveError } from '@/components/GameResultStatus';
 import { Chat } from '@/components/Chat';
 
@@ -138,7 +139,17 @@ function PvPMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
         setGameData(data);
         if (user && restoredGame.current !== gameId) {
           restoredGame.current = gameId;
-          const next=data.progressionVersion===3?nextUnanswered(data,user.uid):0,saved=await capturedView(user.uid,gameId);if(!active||auth.currentUser?.uid!==user.uid)return;const index=saved?.index!==null&&saved?.index!==undefined?Math.min(saved.index,next):next;const answer=data.answers?.[user.uid]?.[index];setCurrentIndex(index);setSelectedOption(answer?.selectedOption??saved?.selectedOption??null);setShowExplanation(Boolean(answer));if(answer)setLastAnswer(recordedAnswerReview(data,user.uid,index));
+          const saved = await capturedView(user.uid, gameId);
+          if (!active || auth.currentUser?.uid !== user.uid) return;
+          // A newer answer can arrive while the browser recording is read.
+          const latest = gameProgress.reconcileGame(gameId, user.uid, data);
+          const next = latest.progressionVersion === 3 ? nextUnanswered(latest, user.uid) : 0;
+          const index = saved?.index !== null && saved?.index !== undefined ? Math.min(saved.index, next) : next;
+          const answer = latest.answers?.[user.uid]?.[index];
+          setGameData(latest);setCurrentIndex(index);
+          setSelectedOption(answer ? answer.selectedOption ?? null : saved?.selectedOption ?? null);
+          setShowExplanation(Boolean(answer));
+          if (answer) setLastAnswer(recordedAnswerReview(latest, user.uid, index));
         }
 
         // Fetch profiles for players we don't have yet
@@ -244,24 +255,27 @@ function PvPMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
   };
 
   const handleOptionSelect = (index: number) => {
-    if (saving || showExplanation || !gameData || !gameData.questions || !user || !gameId) return;
+    if (saving || showExplanation || !gameData || !roundAnswerActionsSupported(gameData) || !gameData.questions || !user || !gameId) return;
     if(gameId)observeReplay(gameId,'selection_changed',{questionIndex:currentIndex,selectedOption:index},user?.uid);
     setSelectedOption(index);
   };
 
-  const checkAnswer = async () => {
-    if (busy.current || selectedOption === null || showExplanation || !gameData?.questions || !user || !gameId || gameData.status !== 'active') return;
+  const checkAnswer = async (action: 'answer' | 'skip' = 'answer') => {
+    if (busy.current || showExplanation || !gameData?.questions || !user || !gameId || gameData.status !== 'active' || !roundAnswerActionsSupported(gameData) ||
+      (action === 'answer' && selectedOption === null) || (action === 'skip' && gameData.mcSkipVersion !== 1)) return;
     busy.current = true; setSaving(true); setSaveError('');
     try {
-      const q = gameData.questions[currentIndex];
-      const result = await gameProgress.submitAnswer(gameId, user.uid, currentIndex, selectedOption);
-      if (!result.answer) return;
-      setSelectedOption(result.answer.selectedOption);
-      setGameData(result.game as GameData);
-      setLastAnswer(recordedAnswerReview(result.game, user.uid, currentIndex));
-      playSound(result.answer.correct ? 'correct' : 'incorrect');
-      if (result.answer.xp && !result.duplicate) {
-        setXpEarned(result.answer.xp); setTimeout(() => setXpEarned(null), 2000);
+      const result = action === 'skip' ? await gameProgress.skipMultipleChoice(gameId, user.uid, currentIndex)
+        : await gameProgress.submitAnswer(gameId, user.uid, currentIndex, selectedOption!);
+      if (auth.currentUser?.uid !== user.uid) return;
+      const game = gameProgress.reconcileGame(gameId, user.uid, result.game), answer = game.answers?.[user.uid]?.[currentIndex];
+      setGameData(game);
+      if (!answer) return;
+      setSelectedOption(answer.selectedOption ?? null);
+      setLastAnswer(recordedAnswerReview(game, user.uid, currentIndex));
+      if (typeof answer.correct === 'boolean' && !result.duplicate) playSound(answer.correct ? 'correct' : 'incorrect');
+      if (answer.xp && !result.duplicate) {
+        setXpEarned(answer.xp); setTimeout(() => setXpEarned(null), 2000);
       }
       setShowExplanation(true);
     } catch (error) { setSaveError(answerSubmissionError(error)); }
@@ -272,7 +286,7 @@ function PvPMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
     const answer = user && gameData?.answers?.[user.uid]?.[currentIndex];
     if (!answer) return;
     setShowExplanation(true);
-    setSelectedOption(answer.responseFormat === 'free-response' ? null : answer.selectedOption);
+    setSelectedOption(answer.selectedOption ?? null);
   }, [gameData, currentIndex, user]);
 
   const handleFreeResponseResult = (game: GameSession, finalized: boolean) => {
@@ -460,7 +474,7 @@ function PvPMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
 
           {hostInvitation?.room === gameId && hostInvitation && <div className="mb-6 rounded-xl border border-indigo-500/20 p-4" role="status">
             <p>{hostInvitation.message}</p>
-            {hostInvitation.retry && user && <button className="min-h-11 underline" onClick={() => inviteFromStart(gameId,hostInvitation.to,user.uid)}>Retry invitation</button>}
+            {hostInvitation.retry && user && <button data-link-style="text" className="min-h-11" onClick={() => inviteFromStart(gameId,hostInvitation.to,user.uid)}>Retry invitation</button>}
           </div>}
 
           <div className="bg-zinc-950 border border-zinc-800 p-4 rounded-xl mb-8 text-left space-y-2">
@@ -609,7 +623,7 @@ function PvPMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
               Play Again
             </button>
             <ReplayCaptureStatus status={captureStatus} /><GameSaveError error={saveError} />
-          <a href="/" className="w-full py-3 bg-zinc-800 hover:bg-zinc-700 rounded-xl font-bold transition-colors block">
+          <a data-link-style="control" href="/" className="w-full py-3 bg-zinc-800 hover:bg-zinc-700 rounded-xl font-bold transition-colors block">
               Back to Dashboard
             </a>
           </div>
@@ -647,8 +661,11 @@ function PvPMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
 
   if (gameData?.status === 'active' && gameData.questions && gameStarted) {
     const q = gameData.questions[currentIndex];
-    const isCorrect = gameData.answers?.[user.uid]?.[currentIndex]?.correct === true;
-    const withholdReview = gameData.freeResponseModeVersion === 1;
+    const savedAnswer = gameData.answers?.[user.uid]?.[currentIndex];
+    const isSkipped = savedAnswer?.finalization === 'skipped';
+    const isCorrect = savedAnswer?.correct === true;
+    const isIncorrect = savedAnswer?.correct === false;
+    const withholdReview = reviewsWaitForRoundEnd(gameData);
 
     const myScore = gameData.scores[user.uid] || 0;
     const opponentUid = gameData.players.find(p => p !== user.uid);
@@ -739,7 +756,7 @@ function PvPMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
                   } else {
                     if ((!withholdReview && i === q.correctIndex) || (withholdReview && i === selectedOption && isCorrect)) {
                       btnClass += "bg-emerald-500/20 border-emerald-500 text-emerald-400";
-                    } else if (i === selectedOption) {
+                    } else if (i === selectedOption && isIncorrect) {
                       btnClass += "bg-red-500/20 border-red-500 text-red-400";
                     } else {
                       btnClass += "bg-zinc-950 border-zinc-800 opacity-50";
@@ -749,7 +766,7 @@ function PvPMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
                   return (
                     <button
                       key={i}
-                      disabled={showExplanation}
+                      disabled={saving || showExplanation || !roundAnswerActionsSupported(gameData)}
                       onClick={() => handleOptionSelect(i)}
                       className={btnClass}
                     >
@@ -769,32 +786,35 @@ function PvPMatch({ onPlayAgain }: { onPlayAgain: () => void }) {
                   className="mt-8 flex justify-center"
                 >
                   <button
-                    onClick={checkAnswer}
-                    className="px-8 py-4 bg-red-500 hover:bg-red-600 text-white rounded-2xl font-bold text-lg transition-colors flex items-center gap-2"
+                    onClick={() => void checkAnswer()}
+                    disabled={saving || gameData.status !== 'active' || !roundAnswerActionsSupported(gameData)}
+                    className="px-8 py-4 bg-red-500 hover:bg-red-600 text-white rounded-2xl font-bold text-lg transition-colors flex items-center gap-2 disabled:opacity-50"
                   >
                     Confirm Answer <CheckCircle2 className="w-5 h-5" />
                   </button>
                 </div>
               )}
+              {!showExplanation && <div className="mt-4 flex justify-center"><QuestionSkipControl game={gameData} responseFormat="multiple-choice" pending={saving} disabled={gameData.status !== 'active'} onSkip={() => void checkAnswer('skip')} /></div>}
             </div>
           
         )}
 
         {showExplanation && q && q.responseFormat !== 'free-response' && (
           <div
-            className={`p-4 sm:p-6 rounded-2xl border mb-8 ${isCorrect ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-red-500/10 border-red-500/30'}`}
+            className={`p-4 sm:p-6 rounded-2xl border mb-8 ${isCorrect ? 'bg-emerald-500/10 border-emerald-500/30' : isIncorrect ? 'bg-red-500/10 border-red-500/30' : 'bg-amber-500/5 border-amber-500/30'}`}
           >
             <div className="flex items-center gap-3 mb-4">
-              {isCorrect ? (
+              {isSkipped ? <SkipForward className="w-6 h-6 text-amber-400" /> : isCorrect ? (
                 <CheckCircle2 className="w-6 h-6 text-emerald-500" />
-              ) : (
+              ) : isIncorrect ? (
                 <XCircle className="w-6 h-6 text-red-500" />
-              )}
-              <h3 className={`text-xl font-bold ${isCorrect ? 'text-emerald-500' : 'text-red-500'}`}>
-                {isCorrect ? 'Correct!' : 'Incorrect.'}
+              ) : null}
+              <h3 className={`text-xl font-bold ${isCorrect ? 'text-emerald-500' : isIncorrect ? 'text-red-500' : 'text-amber-300'}`}>
+                {isSkipped ? 'Skipped' : isCorrect ? 'Correct!' : isIncorrect ? 'Incorrect.' : 'Saved'}
               </h3>
             </div>
 
+            {isSkipped && <p className="mb-4 text-sm text-zinc-300">Skipped without an incorrect-answer penalty or answer XP.</p>}
             {!withholdReview ? <div className="prose prose-invert max-w-none">
               <ProblemReference problemId={q.problemId} problemRevision={q.problemRevision} />
               <h4 className="text-zinc-300 font-medium mb-2">Explanation:</h4>

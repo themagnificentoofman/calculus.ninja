@@ -1,5 +1,5 @@
 import type {GameSession} from '../game-progress.ts';
-import {gamePlayers, nextUnanswered} from '../game-progress.ts';
+import {gamePlayers, nextUnanswered, roundAnswerActionsSupported} from '../game-progress.ts';
 import {calculateRatings, finite} from '../progression.ts';
 import {applyRatingChange, clampProfileRatings, ratingBalance} from '../rating-floor.ts';
 import type {Data} from './firestore-admin.ts';
@@ -9,6 +9,9 @@ import {finishTestWithFreeResponse} from './test-round-results.ts';
  * caller reads every profile before writing and saves the returned changes
  * in the same transaction as the answer, replay events and game receipt. */
 export function finishGameIfReady(game:GameSession, profiles:Record<string,Data>, at:number, acceptedAnswer=false, previousDeadline?:number):string[] {
+  // A later answer version may change participation or settlement. Preserve
+  // its saved state until a compatible reader can apply those rules.
+  if(!roundAnswerActionsSupported(game))return [];
   const target=game.mode==='multiplayer'&&game.settings?.winCondition==='first_to_n'&&Object.values(game.scores).some(score=>score>=game.settings!.targetScore);
   const timedOut=!!game.deadline&&at>=game.deadline;
   if(game.status!=='active'||!(target||timedOut||game.players.every(uid=>nextUnanswered(game,uid)===game.questions!.length)))return [];

@@ -110,7 +110,7 @@ export function StudyDashboard({entries,tiers}:{entries:StudySearchEntry[];tiers
   <section className={panel+' flex flex-wrap items-center justify-between gap-4 border-emerald-900/70 bg-emerald-950/40'} aria-labelledby="study-resume">
    <div><h2 id="study-resume" className="flex items-center gap-2 text-xl font-semibold"><BookOpen size={20} aria-hidden="true" className="text-emerald-300"/>{recent?'Pick up where you left off':'Begin with Algebra'}</h2>
     <p className="mt-1 text-zinc-300">{recent?recent.title:algebra?.summary}</p></div>
-   {(recent||algebra)&&<a className="inline-flex min-h-11 items-center rounded-xl bg-emerald-400 px-4 font-semibold text-zinc-950 hover:bg-emerald-300 focus-visible:outline-emerald-200" href={recent?.resumeHref??algebra?.href}>{recent?'Resume module':'Open Algebra'}</a>}
+   {(recent||algebra)&&<a data-link-style="control" className="inline-flex min-h-11 items-center rounded-xl bg-emerald-400 px-4 font-semibold text-zinc-950 hover:bg-emerald-300 focus-visible:outline-emerald-200" href={recent?.resumeHref??algebra?.href}>{recent?'Resume module':'Open Algebra'}</a>}
   </section>
   <p className="text-sm text-zinc-400">Progress and activity are saved in this browser. Study marks are self-reported.</p>
   <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">

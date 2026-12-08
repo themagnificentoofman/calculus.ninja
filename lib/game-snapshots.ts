@@ -1,4 +1,13 @@
 import type { GameSession } from './game-progress.ts';
+import { nextUnanswered } from './game-progress.ts';
+
+/** Rapid advances automatically when another tab saves the visible question.
+ * An in-flight local response still owns its pending state and advancement. */
+export function rapidQuestionAdvance(game: GameSession | null, uid: string | undefined, index: number, pending: boolean): number | null {
+  if (!game || game.mode !== 'rapid' || game.status !== 'active' || !uid || pending || !game.answers?.[uid]?.[index]) return null;
+  const next = nextUnanswered(game, uid);
+  return next > index ? next : null;
+}
 
 export const snapshotSequence = (value: { replaySequence?: number } | null | undefined) =>
   Number.isSafeInteger(value?.replaySequence) && value!.replaySequence! >= 0 ? value!.replaySequence : undefined;

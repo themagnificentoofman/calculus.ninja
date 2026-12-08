@@ -9,16 +9,19 @@ const day = Math.floor(now / 86_400_000);
 const active: ProgressProfile = {
   answeredQuestions: 24,
   correctAnswers: 18,
-  freeResponseStats: {graded: 10, correct: 7, ungraded: 4, skipped: 2},
+  multipleChoiceSkipped: 6,
+  freeResponseStats: {graded: 10, correct: 7, ungraded: 4, skipped: 2, revealed: 1},
   gameplayActivity: {version: 1, timeZone: 'UTC', firstTrackedAt: now - 50 * 86_400_000,
     lastPracticeDay: day, practiceDays: 16, currentStreak: 3, bestStreak: 6},
 };
 const fixtures: Record<string, ProgressProfile> = {
   'Recorded answers': active,
   'No graded answers': {answeredQuestions: 0, correctAnswers: 0},
+  'Only skipped questions': {answeredQuestions: 0, correctAnswers: 0, multipleChoiceSkipped: 4,
+    freeResponseStats: {skipped: 3, revealed: 1, ungraded: 2}},
   'Earlier answers without day history': {answeredQuestions: 24, correctAnswers: 18, freeResponseStats: {graded: 2, correct: 2}},
   'Expired streak': {...active, gameplayActivity: {...active.gameplayActivity!, lastPracticeDay: day - 3}},
-  'Long totals': {...active, answeredQuestions: 1_234_567, correctAnswers: 1_000_000,
+  'Long totals': {...active, answeredQuestions: 1_234_567, correctAnswers: 1_000_000, multipleChoiceSkipped: 0,
     freeResponseStats: {graded: 987_654, correct: 800_000}},
   'Unavailable profile': null,
 };

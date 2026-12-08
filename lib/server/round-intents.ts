@@ -101,14 +101,14 @@ function savedPreparation(raw:Data|null){
   check(date instanceof Date&&Object.getPrototypeOf(date)===Date.prototype,'Invalid prepared question expiry.','ROUND_STATE_UNAVAILABLE',409);
   const expiresAt=Date.prototype.getTime.call(date);
   const owned=boundedJsonSnapshot({...raw,expiresAt},{maxBytes:760000,maxNodes:60100,maxDepth:42}) as Data;
-  check(owns(owned,['uid','mode','category','difficulty','questions','relaxation','diagnostics','questionMix','intentVersion','binding','selectionHash','policy','expiresAt'])&&clock(expiresAt),'Invalid prepared question fields.','ROUND_STATE_UNAVAILABLE',409);
+  check(owns(owned,['uid','mode','category','difficulty','questions','relaxation','diagnostics','questionMix','mcSkipVersion','intentVersion','binding','selectionHash','policy','expiresAt'])&&clock(expiresAt)&&(!Object.hasOwn(owned,'mcSkipVersion')||owned.mcSkipVersion===1),'Invalid prepared question fields.','ROUND_STATE_UNAVAILABLE',409);
   return owned;
 }
 async function checkedPreparation(identity:RoundIdentity,current:Data,saved:Data|null){
   const set=savedPreparation(saved),request=identity.request;
   check(set.uid===identity.uid&&set.mode===request.mode&&set.category===request.category&&set.difficulty===request.difficulty&&set.intentVersion===ROUND_INTENT_VERSION&&set.expiresAt===current.expiresAt&&set.binding===current.binding&&set.selectionHash===current.selectionHash&&canonical(set.questionMix??null)===canonical(request.questionMix??null),'The prepared round binding changed.','ROUND_STATE_UNAVAILABLE',409);
   const selected={questions:set.questions,relaxation:set.relaxation,...(set.diagnostics!==undefined?{diagnostics:set.diagnostics}:{})};
-  check(await hash({selected,policy:set.policy})===current.selectionHash&&await hash({version:ROUND_INTENT_VERSION,id:identity.id,requestHash:identity.requestHash,selectionHash:current.selectionHash,controlVersion:current.controlVersion})===current.binding,'The prepared questions changed.','ROUND_STATE_UNAVAILABLE',409);
+  check(await hash({selected,policy:set.policy,...(set.mcSkipVersion!==undefined?{mcSkipVersion:set.mcSkipVersion}:{})})===current.selectionHash&&await hash({version:ROUND_INTENT_VERSION,id:identity.id,requestHash:identity.requestHash,selectionHash:current.selectionHash,controlVersion:current.controlVersion})===current.binding,'The prepared questions changed.','ROUND_STATE_UNAVAILABLE',409);
   return set;
 }
 function fixedAuthorization(identity:RoundIdentity,intent:Data,policy:Data){
@@ -128,13 +128,13 @@ async function checkedActive(identity:RoundIdentity,intent:Data|null,game:Data|n
   }
   check(game&&raw,'The active round is unavailable.','ROUND_STATE_UNAVAILABLE',409);
   const active=boundedJsonSnapshot(raw,{maxBytes:800000,maxNodes:62000,maxDepth:43}) as Data;
-  check(owns(active,['version','uid','id','binding','activatedAt','policy','selection','receipt'])&&active.version===ROUND_INTENT_VERSION&&active.uid===identity.uid&&active.id===identity.id&&active.binding===intent.binding&&clock(active.activatedAt)&&active.activatedAt>=intent.createdAt&&active.activatedAt<intent.expiresAt,'Invalid saved activation.','ROUND_STATE_UNAVAILABLE',409);
+  check(owns(active,['version','uid','id','binding','activatedAt','policy','selection','receipt','mcSkipVersion'])&&(!Object.hasOwn(active,'mcSkipVersion')||active.mcSkipVersion===1)&&active.version===ROUND_INTENT_VERSION&&active.uid===identity.uid&&active.id===identity.id&&active.binding===intent.binding&&clock(active.activatedAt)&&active.activatedAt>=intent.createdAt&&active.activatedAt<intent.expiresAt,'Invalid saved activation.','ROUND_STATE_UNAVAILABLE',409);
   check(active.selection&&typeof active.selection==='object'&&!Array.isArray(active.selection)&&owns(active.selection,['relaxation','diagnostics'])&&typeof active.selection.relaxation==='string','Invalid saved activation selection.','ROUND_STATE_UNAVAILABLE',409);
   const receipt=await verifyAuthorizationReceipt(active.receipt,fixedAuthorization(identity,intent,active.policy));
   const request=identity.request;
-  check(receipt&&game!.players?.includes(identity.uid)&&game!.mode===request.mode&&game!.category===request.category&&game!.difficulty===request.difficulty&&canonical(game!.questionMix??null)===canonical(request.questionMix??null),'The active round binding changed.','ROUND_STATE_UNAVAILABLE',409);
+  check(receipt&&game!.players?.includes(identity.uid)&&game!.mode===request.mode&&game!.category===request.category&&game!.difficulty===request.difficulty&&game!.mcSkipVersion===active.mcSkipVersion&&canonical(game!.questionMix??null)===canonical(request.questionMix??null),'The active round binding changed.','ROUND_STATE_UNAVAILABLE',409);
   const questions=boundedJsonSnapshot(game!.questions,{maxBytes:750000,maxNodes:60000,maxDepth:40});
-  check(await hash({selected:{questions,...active.selection},policy:active.policy})===intent.selectionHash,'The active questions changed.','ROUND_STATE_UNAVAILABLE',409);
+  check(await hash({selected:{questions,...active.selection},policy:active.policy,...(active.mcSkipVersion!==undefined?{mcSkipVersion:active.mcSkipVersion}:{})})===intent.selectionHash,'The active questions changed.','ROUND_STATE_UNAVAILABLE',409);
   return {id:identity.id,...playerView(game as GameSession,identity.uid)};
 }
 
@@ -177,7 +177,7 @@ export function createRoundIntents(store:Store,now:()=>number=Date.now,bridge:un
     check(policy&&owns(policy,['registryHash','selectionPolicyHash','includeLegacy'])&&digest(policy.registryHash)&&digest(policy.selectionPolicyHash)&&typeof policy.includeLegacy==='boolean','Invalid round policy binding.');
     // All current candidates require stable identity and lineage, including MC.
     check(selected.questions.every((q:Data)=>id(q.problemId)&&typeof q.lineageId==='string'&&q.lineageId.length>0&&typeof q.familyId==='string'&&q.familyId.length>0),'The selected question identity is incomplete.');
-    const selectionHash=await hash({selected,policy});
+    const mcSkipVersion=1 as const,selectionHash=await hash({selected,policy,mcSkipVersion});
     return store.transaction(async tx=>{
       const [raw,saved,rawHistory,rawControl]=await Promise.all([tx.get(p.intent),tx.get(p.set),tx.get(p.history),tx.get(ROUND_CREATION_CONTROL)]);
       const existing=readIntent(raw,identity),at=time();
@@ -199,7 +199,7 @@ export function createRoundIntents(store:Store,now:()=>number=Date.now,bridge:un
       const binding=await hash({version:ROUND_INTENT_VERSION,id:identity.id,requestHash:identity.requestHash,selectionHash,controlVersion:control.version});
       const intent={version:ROUND_INTENT_VERSION,...identity,state:'PREPARED',count:request.count,createdAt:at,expiresAt:at+RESERVATION_LIFETIMES.prepared,binding,controlVersion:control.version,selectionHash,preparedHistoryToken:await selectionHistoryToken(held)};
       tx.set(p.intent,intent);
-      tx.set(p.set,{uid:identity.uid,mode:request.mode,category:request.category,difficulty:request.difficulty,questions:selected.questions,relaxation:selected.relaxation,...(selected.diagnostics!==undefined?{diagnostics:selected.diagnostics}:{}),...(request.questionMix?{questionMix:request.questionMix}:{}),intentVersion:ROUND_INTENT_VERSION,binding,selectionHash,policy,expiresAt:new Date(intent.expiresAt)});
+      tx.set(p.set,{uid:identity.uid,mode:request.mode,category:request.category,difficulty:request.difficulty,questions:selected.questions,relaxation:selected.relaxation,...(selected.diagnostics!==undefined?{diagnostics:selected.diagnostics}:{}),...(request.questionMix?{questionMix:request.questionMix}:{}),mcSkipVersion,intentVersion:ROUND_INTENT_VERSION,binding,selectionHash,policy,expiresAt:new Date(intent.expiresAt)});
       tx.set(p.history,held);
       return summary(intent);
     });
@@ -301,7 +301,7 @@ export function createRoundIntents(store:Store,now:()=>number=Date.now,bridge:un
       tx.set(p.set,{...metadata,expiresAt:new Date(current.expiresAt),used:true});
       tx.set(p.intent,{...current,state:'ISSUED'});
       tx.set(p.history,history);
-      tx.set(`roundActivations/${identity.id}`,{version:ROUND_INTENT_VERSION,uid:identity.uid,id:identity.id,binding:current.binding,activatedAt:at,policy:set.policy,selection:{relaxation:set.relaxation,...(set.diagnostics!==undefined?{diagnostics:set.diagnostics}:{})},receipt});
+      tx.set(`roundActivations/${identity.id}`,{version:ROUND_INTENT_VERSION,uid:identity.uid,id:identity.id,binding:current.binding,activatedAt:at,policy:set.policy,selection:{relaxation:set.relaxation,...(set.diagnostics!==undefined?{diagnostics:set.diagnostics}:{})},...(set.mcSkipVersion!==undefined?{mcSkipVersion:set.mcSkipVersion}:{}),receipt});
       recordTransition(tx,identity.id,null,created,identity.uid,identity.id,receivedAt,at);
       saveGame(tx,identity.id,created);
       return {id:identity.id,...playerView(created,identity.uid)};

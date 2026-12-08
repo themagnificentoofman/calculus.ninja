@@ -7,8 +7,9 @@ import { build } from 'vite';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { displayVerdict } from '../lib/math-answer/feedback.mjs';
+import { initialState } from '../lib/replay/engine.ts';
 
-let outputDir, panel, review, reviewFromGame, mixSummary, lobbyRoom, pendingStart, formatGuide, helpPage, gameHistory;
+let outputDir, panel, review, reviewFromGame, mixSummary, lobbyRoom, pendingStart, formatGuide, helpPage, gameHistory, skipControl, storedDetails, recordedPlayer, roundSummary;
 before(async () => {
   await mkdir('.sites-runtime/tests', { recursive: true });
   outputDir = await mkdtemp(path.resolve('.sites-runtime/tests/frq-mode-ui-'));
@@ -50,6 +51,9 @@ before(async () => {
         AnswerFormattingGuide: 'components/AnswerFormattingGuide.tsx',
         HelpPage: 'app/help/page.tsx',
         GameHistory: 'components/GameHistory.tsx',
+        QuestionSkipControl: 'components/QuestionSkipControl.tsx',
+        ReplayPlayer: 'components/ReplayPlayer.tsx',
+        RoundAnswerSummary: 'components/RoundAnswerSummary.tsx',
       }, formats: ['es'] },
       rolldownOptions: { external: ['react', 'react/jsx-runtime'], output: { entryFileNames: '[name].mjs', chunkFileNames: '[name]-[hash].mjs' } },
     },
@@ -63,7 +67,10 @@ before(async () => {
   ({ PendingRoundStart: pendingStart } = await import(pathToFileURL(path.join(outputDir, 'PendingRoundStart.mjs')).href));
   ({ AnswerFormattingGuide: formatGuide } = await import(pathToFileURL(path.join(outputDir, 'AnswerFormattingGuide.mjs')).href));
   ({ default: helpPage } = await import(pathToFileURL(path.join(outputDir, 'HelpPage.mjs')).href));
-  ({ HistoryBrowser: gameHistory } = await import(pathToFileURL(path.join(outputDir, 'GameHistory.mjs')).href));
+  ({ HistoryBrowser: gameHistory, StoredRoundDetails: storedDetails } = await import(pathToFileURL(path.join(outputDir, 'GameHistory.mjs')).href));
+  ({ QuestionSkipControl: skipControl } = await import(pathToFileURL(path.join(outputDir, 'QuestionSkipControl.mjs')).href));
+  ({ RecordedPlayer: recordedPlayer } = await import(pathToFileURL(path.join(outputDir, 'ReplayPlayer.mjs')).href));
+  ({ RoundAnswerSummary: roundSummary } = await import(pathToFileURL(path.join(outputDir, 'RoundAnswerSummary.mjs')).href));
 });
 after(async () => { if (outputDir) await rm(outputDir, { recursive: true, force: true }); });
 
@@ -107,12 +114,12 @@ test('Test review stays immediate and competitive review appears after the round
   }
 });
 
-test('only Test offers an immediate reveal and closed rounds disable submission controls', () => {
-  assert.match(renderPanel(game('test', 'active', null)), />Reveal solution</);
-  for (const mode of ['rapid', 'pvp', 'multiplayer']) {
+test('FR offers one skip action with the correct review gate and no separate reveal', () => {
+  for (const mode of ['test', 'rapid', 'pvp', 'multiplayer']) {
     const html = renderPanel(game(mode, 'active', null));
     assert.match(html, />Submit answer</);
-    assert.match(html, />Skip question</);
+    assert.match(html, mode === 'test' ? />Skip and review</ : />Skip and review later</);
+    if (mode !== 'test') assert.match(html, /Skipped questions can be reviewed after the round ends/);
     assert.doesNotMatch(html, />Reveal solution</);
     for (const state of ['finished', 'cancelled']) {
       const buttons = renderPanel(game(mode, state, null)).match(/<button\b[^>]*>/g);
@@ -120,6 +127,32 @@ test('only Test offers an immediate reveal and closed rounds disable submission 
       assert(buttons.every(button => button.includes('disabled')));
     }
   }
+});
+
+test('the shared MC skip control honors saved capability and disables pending or closed actions', () => {
+  for (const mode of ['test', 'rapid', 'pvp', 'multiplayer']) {
+    const render = (extra = {}, saved = {}, legacy = false) => {
+      const value = {mode, status: 'active', mcSkipVersion: 1, ...saved};
+      if (legacy) delete value.mcSkipVersion;
+      return renderToStaticMarkup(createElement(skipControl, {game: value, responseFormat: 'multiple-choice', onSkip() {}, ...extra}));
+    };
+    assert.match(render(), mode === 'test' ? />Skip and review</ : />Skip and review later</);
+    assert.equal(render({}, {}, true), '');
+    assert.match(render({}, {mcSkipVersion: undefined}), /This round’s answer controls are unavailable/);
+    assert.match(render({}, {mcSkipVersion: 2}), /This round’s answer controls are unavailable/);
+    assert.doesNotMatch(render({}, {mcSkipVersion: 2}), /<button/);
+    assert.match(render({pending: true}), /<button[^>]*disabled=""[^>]*>Saving…<\/button>/);
+    for (const status of ['waiting', 'finished', 'cancelled']) assert.match(render({}, {status}), /<button[^>]*disabled=""/);
+  }
+});
+
+test('an unsupported saved action version disables FR submission while preserving existing review', () => {
+  const value = {...game('test', 'active', null), mcSkipVersion: 2};
+  const html = renderPanel(value);
+  assert.match(html, /This round’s answer controls are unavailable/);
+  assert.match(html, /<button[^>]*disabled=""[^>]*>Submit answer<\/button>/);
+  assert.doesNotMatch(html, />Skip and review</);
+  assert.match(renderPanel({...value, answers: {player: {0: answer}}}), /Reference answer/);
 });
 
 test('unavailable grading guidance never offers a competitive or timed reveal', () => {
@@ -150,6 +183,65 @@ test('a finished choice answer retains its saved verdict before its review has s
   const html = renderToStaticMarkup(createElement(review, { answer: reviewFromGame(value, 'player', 0) }));
   assert.match(html, /Your answer · Correct/);
   assert.doesNotMatch(html, /Incorrect|undefined/);
+});
+
+test('saved MC skips have a neutral review with no invented selection or incorrect grade', () => {
+  const choice = {responseFormat: 'multiple-choice', latexProblem: 'x=1', options: ['1', '2'], correctIndex: 0, explanation: ['The answer is one.']};
+  const skipped = {responseFormat: 'multiple-choice', finalization: 'skipped', outcome: 'skipped', xp: 0, timeMs: 1000};
+  const value = {...game('test', 'finished'), questions: [choice], answers: {player: {0: skipped}}};
+  const html = renderToStaticMarkup(createElement(review, {answer: reviewFromGame(value, 'player', 0)}));
+  assert.match(html, /text-amber-300">Your answer · Skipped/);
+  assert.match(html, /Correct answer/);
+  assert.doesNotMatch(html, /Your answer · Incorrect|undefined|NaN/);
+});
+
+test('round history counts MC and FR skips separately and preserves historical revealed outcomes', () => {
+  const skipped = {responseFormat: 'multiple-choice', finalization: 'skipped', outcome: 'skipped', xp: 0, timeMs: 1};
+  const value = {...game('test', 'finished'), id: 'stored-mixed', responseFormat: 'mixed', answers: {player: {
+    0: skipped, 1: {...answer, finalization: 'skipped', correct: undefined},
+    2: {...answer, finalization: 'revealed', correct: undefined}, 3: {selectedOption: 0, correct: true, xp: 10, timeMs: 2},
+  }}};
+  const html = renderToStaticMarkup(createElement(storedDetails, {game: value, uid: 'player'}));
+  const text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(text, /FRQ graded accuracy: No graded answers · Skipped: 1 · Revealed: 1/);
+  assert.match(text, /MCQ graded accuracy: 1\/1 · Skipped: 1/);
+});
+
+test('completion summaries show correct, incorrect and skipped for each format with historical reveal detail only when present', () => {
+  const mc = {responseFormat: 'multiple-choice', options: ['1', '2'], correctIndex: 0};
+  const mcSkip = {responseFormat: 'multiple-choice', finalization: 'skipped', outcome: 'skipped', xp: 0, timeMs: 1};
+  const value = {...game('test', 'finished'), mcSkipVersion: 1, questions: [mc, mc, mc, question, question, question],
+    answers: {player: {0: {selectedOption: 0, correct: true}, 1: {selectedOption: 1, correct: false}, 2: mcSkip,
+      3: answer, 4: {...answer, correct: false, outcome: 'incorrect'}, 5: {...answer, correct: undefined, finalization: 'skipped', outcome: 'skipped'}}},
+  };
+  const render = saved => renderToStaticMarkup(createElement(roundSummary, {game: saved, uid: 'player'}));
+  const html = render(value), text = html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  assert.equal((text.match(/Correct 1 Incorrect 1 Skipped 1/g) ?? []).length, 2);
+  assert.equal((text.match(/50% graded accuracy/g) ?? []).length, 2);
+  assert.doesNotMatch(html, /Revealed|33%/);
+  const historical = structuredClone(value);
+  delete historical.mcSkipVersion;
+  historical.answers.player[5] = {...historical.answers.player[5], finalization: 'revealed', outcome: 'revealed'};
+  assert.match(render(historical).replace(/<[^>]*>/g, ' '), /Revealed: 1/);
+});
+
+test('recorded playback labels a saved MC skip and exposes its real skip marker', () => {
+  const choice = {responseFormat: 'multiple-choice', latexProblem: 'x=1', options: ['1', '2'], correctIndex: 0, explanation: ['The answer is one.'], topic: 'integration', difficulty: 'easy'};
+  const event = (source, sequence, type, data, extra = {}) => ({schemaVersion: 2, roundId: 'skip-replay', playerId: 'player', source,
+    sequence, type, eventId: `${source}-${sequence}`, at: 1000, receivedAt: 1000, data, ...extra});
+  const data = {playerId: 'player', status: 'Available', gaps: [],
+    manifest: {mode: 'test', createdAt: 1000, logicalEndAt: 1000, status: 'finished', questionCount: 1, replayVersion: 2, settings: {}, endReason: 'all_answered',
+      roundId: 'skip-replay', participants: ['player'], appVersion: 'synthetic', rulesVersion: 'synthetic', bankReleases: [],
+      startTime: 1000, deadline: null, settledAt: 1000, sequence: 1, chunkCount: 1, scores: {player: 0}, progress: {player: 1}, receipts: {}},
+    content: {questions: [choice], initial: initialState(1000), contextMissing: false},
+    events: [event('server', 1, 'answer_skipped', {index: 0, responseFormat: 'multiple-choice', finalization: 'skipped', outcome: 'skipped', xp: 0}),
+      event('client', 1, 'question_displayed', {questionIndex: 0}),
+      event('client', 2, 'feedback_displayed', {questionIndex: 0}, {serverEventId: 'server-1'})],
+  };
+  const html = renderToStaticMarkup(createElement(recordedPlayer, {data, refresh() {}}));
+  assert.match(html, /Question skipped Q1/);
+  assert.match(html, /Recorded feedback · Question 1<\/h2><p class="text-sm text-amber-300">Skipped<\/p>/);
+  assert.doesNotMatch(html, />Incorrect<|undefined|NaN/);
 });
 
 test('waiting-room settings report the exact counts and shared order', () => {
@@ -189,11 +281,11 @@ test('pending recovery shows its original mix and identifies earlier single-form
 
 test('the live Help and formatting guide explain the mode-specific solution and rating rules', () => {
   const guide = renderToStaticMarkup(createElement(formatGuide));
-  assert.match(guide, /In Test, Skip and review and Reveal solution end your attempt/);
-  assert.match(guide, /In Rapid, PvP and Multiplayer, Skip question ends your attempt without opening the solution/);
+  assert.match(guide, /In Test, Skip and review ends your attempt and opens the worked solution/);
+  assert.match(guide, /In Rapid, PvP and Multiplayer, Skip and review later advances without opening the solution/);
   assert.match(guide, /after the entire round ends/);
   const help = renderToStaticMarkup(createElement(helpPage));
-  assert.match(help, /In Rapid, PvP and Multiplayer rounds containing free-response questions/);
+  assert.match(help, /In Rapid, PvP and Multiplayer, Skip and review later advances without opening the solution/);
   assert.match(help, /Free-response and multiple-choice answers follow the same competitive scoring and rating rules/);
   assert.match(help, /accuracy statistics stay separate/);
 });

@@ -122,10 +122,10 @@ export default function ContactPage() {
         </div>
         {signIn ? <p className="text-sm leading-relaxed text-zinc-400">Sign in to send your message. Your draft will be here when you return.</p> : <p className="break-words text-sm leading-relaxed text-zinc-400">Zach will receive your message and can reply to {user?.email}.</p>}
         {fieldError && (draft.problemId || draft.revision) && draft.topic === 'problem' && <p role="status" className="text-sm text-amber-300">{fieldError}</p>}
-        {error && <div role="alert" className="rounded-xl border border-red-500/30 p-3 text-sm text-red-300">{error}{!ready && !signIn && <button type="button" onClick={() => setStatusAttempt(n => n+1)} className="ml-2 min-h-11 px-3 underline">Retry</button>}</div>}
+        {error && <div role="alert" className="rounded-xl border border-red-500/30 p-3 text-sm text-red-300">{error}{!ready && !signIn && <button type="button" data-link-style="text" onClick={() => setStatusAttempt(n => n+1)} className="ml-2 min-h-11 px-3">Retry</button>}</div>}
         {sent && <div role="status" className="flex items-center gap-2 text-sm text-emerald-300"><CheckCircle2 className="h-5 w-5" aria-hidden="true"/>Message sent.</div>}
         {remaining > 0 && <p className="text-sm text-zinc-300">You can send another message in <span role="timer" aria-live="off">{waitLabel(remaining)}</span>.</p>}
-        {signIn ? <a href={'/auth?' + new URLSearchParams({next:path})} onClick={preserveBeforeSignIn} className={primaryClass}>Sign in to send</a> :
+        {signIn ? <a href={'/auth?' + new URLSearchParams({next:path})} data-link-style="control" onClick={preserveBeforeSignIn} className={primaryClass}>Sign in to send</a> :
           <button type="submit" disabled={!ready || busy || remaining > 0 || Boolean(fieldError) || draft.message.trim().length < 10} className={primaryClass}>
             {busy ? <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true"/> : <Send className="h-4 w-4" aria-hidden="true"/>}
             {busy ? 'Sending…' : remaining > 0 ? 'Please wait' : !ready && !error ? 'Checking availability…' : 'Send message'}

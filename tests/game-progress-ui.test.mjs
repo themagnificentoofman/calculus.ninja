@@ -89,10 +89,10 @@ test('the composed signed-in Home replaces only the specialized FR card with two
     assert.match(figure, /<svg[^>]*aria-hidden="true"/);
     assert.match(plain(figure), /Correct \d+ Incorrect \d+/);
   }
-  assert.match(plain(mc), /8 graded answers 75% accuracy Correct 6 Incorrect 2/);
-  assert.match(plain(fr), /5 graded answers 40% accuracy Correct 2 Incorrect 3/);
-  assert.match(card, /Only graded answers enter the rings and accuracy/);
-  assert.doesNotMatch(card, /Ungraded submissions|Finalized questions|Completed rounds|Skipped|Revealed|Topic progress|quests|achievements|correctness streak/i);
+  assert.match(plain(mc), /8 questions 75% graded accuracy Correct 6 Incorrect 2 Skipped 0/);
+  assert.match(plain(fr), /12 questions 40% graded accuracy Correct 2 Incorrect 3 Skipped 7/);
+  assert.match(card, /Rings include skipped questions. Graded accuracy excludes skips and ungraded submissions/);
+  assert.doesNotMatch(card, /Completed rounds|Revealed|Topic progress|quests|achievements|correctness streak/i);
   assert.doesNotMatch(html, /Free-response practice/);
   assert.match(html, /Topic progress/);
   assert.match(html, /Round history/);
@@ -104,15 +104,15 @@ test('signed-out Home retains its welcome and auth fixtures stay scoped to each 
   assert.match(signedOut, /Sign in to play/);
   assert.doesNotMatch(signedOut, /Game progress/);
   const otherProfile = {...profile, uid: 'another-player', answeredQuestions: 4, correctAnswers: 1};
-  assert.match(plain(figures(progressCard(renderHome({user: {uid: otherProfile.uid}, profile: otherProfile})))[0]), /4 graded answers 25% accuracy/);
-  assert.match(plain(figures(progressCard(renderHome({user: {uid: profile.uid}, profile})))[0]), /8 graded answers 75% accuracy/);
+  assert.match(plain(figures(progressCard(renderHome({user: {uid: otherProfile.uid}, profile: otherProfile})))[0]), /4 questions 25% graded accuracy/);
+  assert.match(plain(figures(progressCard(renderHome({user: {uid: profile.uid}, profile})))[0]), /8 questions 75% graded accuracy/);
 });
 
 test('empty denominators keep neutral tracks and never claim zero percent accuracy', () => {
   const html = render({answeredQuestions: 0, correctAnswers: 0});
   assert.equal((html.match(/No graded answers yet/g) ?? []).length, 2);
   assert.equal((html.match(/<circle\b/g) ?? []).length, 2);
-  assert.doesNotMatch(html, /\d+% accuracy/);
+  assert.doesNotMatch(html, /\d+% graded accuracy/);
   assert.match(plain(html), /Practice days — Current streak — Best streak —/);
   assert.match(html, /Day tracking starts with your next recorded answer attempt/);
   assert.match(html, /Earlier practice days are not included/);
@@ -120,10 +120,28 @@ test('empty denominators keep neutral tracks and never claim zero percent accura
 
 test('sparse FR counters distinguish all-incorrect answers from neutral-only activity', () => {
   const allIncorrect = figures(render({...profile, freeResponseStats: {graded: 3}}))[1];
-  assert.match(plain(allIncorrect), /3 graded answers 0% accuracy Correct 0 Incorrect 3/);
+  assert.match(plain(allIncorrect), /3 questions 0% graded accuracy Correct 0 Incorrect 3 Skipped 0/);
   const neutralOnly = figures(render({...profile, freeResponseStats: {skipped: 3, revealed: 2, ungraded: 4}}))[1];
-  assert.match(plain(neutralOnly), /0 graded answers No graded answers yet/);
-  assert.doesNotMatch(neutralOnly, /% accuracy/);
+  assert.match(plain(neutralOnly), /5 questions No graded answers yet/);
+  assert.doesNotMatch(neutralOnly, /% graded accuracy/);
+});
+
+test('skipped segments change finalized totals without lowering graded accuracy or altering legacy reveals', () => {
+  const source = {...profile, multipleChoiceSkipped: 2};
+  const before = structuredClone(source);
+  const [mc, fr] = figures(render(source));
+  assert.match(plain(mc), /10 questions 75% graded accuracy Correct 6 Incorrect 2 Skipped 2/);
+  assert.match(mc, /stroke-emerald-400" stroke-dasharray="60 40"/);
+  assert.match(mc, /stroke-amber-400" stroke-dasharray="20 80"/);
+  assert.match(plain(fr), /12 questions 40% graded accuracy Correct 2 Incorrect 3 Skipped 7/);
+  assert.deepEqual(source, before);
+  const onlySkipped = figures(render({answeredQuestions: 0, correctAnswers: 0, multipleChoiceSkipped: 3,
+    freeResponseStats: {skipped: 2, revealed: 1, ungraded: 9}}));
+  for (const figure of onlySkipped) {
+    assert.match(plain(figure), /3 questions No graded answers yet Correct 0 Incorrect 0 Skipped 3/);
+    assert.match(figure, /stroke-amber-400" stroke-dasharray="100 0"/);
+    assert.doesNotMatch(figure, /% graded accuracy/);
+  }
 });
 
 test('long totals keep whole center labels and preserve exact counts beyond the ring width', () => {
@@ -131,7 +149,7 @@ test('long totals keep whole center labels and preserve exact counts beyond the 
   assert.match(million, /<span class="[^"]*whitespace-nowrap[^"]*text-base">1,234,567<\/span>/);
   assert.doesNotMatch(million, />1\.2M</);
   const maximum = figures(render({...profile, answeredQuestions: Number.MAX_SAFE_INTEGER, correctAnswers: Number.MAX_SAFE_INTEGER - 1}))[0];
-  assert.match(maximum.replace(/<[^>]*>/g, ''), /9,007,199,254,740,991 graded answers/);
+  assert.match(maximum.replace(/<[^>]*>/g, ''), /9,007,199,254,740,991 questions/);
   assert.match(maximum, /<wbr\s*\/>/);
   assert.match(maximum, /justify-center px-4" aria-hidden="true"/);
   assert.doesNotMatch(maximum, /Statistics unavailable/);
@@ -143,17 +161,19 @@ test('missing or malformed answer counters stay unavailable instead of becoming 
     {answeredQuestions: 2, correctAnswers: 3},
     {answeredQuestions: -1}, {answeredQuestions: 2.5},
     {answeredQuestions: Number.MAX_SAFE_INTEGER + 1}, {correctAnswers: NaN},
+    {multipleChoiceSkipped: -1}, {multipleChoiceSkipped: 0.5},
+    {answeredQuestions: Number.MAX_SAFE_INTEGER, multipleChoiceSkipped: 1},
   ]) {
     const [mc, fr] = figures(render({...profile, ...patch}));
     assert.match(mc, /Statistics unavailable/);
-    assert.doesNotMatch(mc, /% accuracy/);
-    assert.match(fr, /40% accuracy/);
+    assert.doesNotMatch(mc, /% graded accuracy/);
+    assert.match(fr, /40% graded accuracy/);
   }
-  for (const stats of [null, [], {graded: 2, correct: 3}, {graded: -1}, {graded: '2'}, {graded: 2, correct: 0.5}, {correct: 1}]) {
+  for (const stats of [null, [], {graded: 2, correct: 3}, {graded: -1}, {graded: '2'}, {graded: 2, correct: 0.5}, {correct: 1}, {skipped: -1}, {revealed: 0.5}, {skipped: Number.MAX_SAFE_INTEGER, revealed: 1}]) {
     const [mc, fr] = figures(render({...profile, freeResponseStats: stats}));
-    assert.match(mc, /75% accuracy/);
+    assert.match(mc, /75% graded accuracy/);
     assert.match(fr, /Statistics unavailable/);
-    assert.doesNotMatch(fr, /% accuracy/);
+    assert.doesNotMatch(fr, /% graded accuracy/);
   }
   const unavailable = render(null);
   assert.equal((unavailable.match(/Statistics unavailable/g) ?? []).length, 2);
@@ -164,8 +184,8 @@ test('missing or malformed answer counters stay unavailable instead of becoming 
 test('legacy profiles retain recorded accuracy without inventing earlier gameplay days', () => {
   const legacy = {...profile, gamesPlayed: 100, createdAt: '2020-01-01', lastActive: at};
   const html = progressCard(renderHome({user: {uid: legacy.uid}, profile: legacy}));
-  assert.match(html, /75% accuracy/);
-  assert.match(html, /40% accuracy/);
+  assert.match(html, /75% graded accuracy/);
+  assert.match(html, /40% graded accuracy/);
   assert.match(plain(html), /Practice days — Current streak — Best streak —/);
   assert.match(html, /Earlier practice days are not included/);
 });
@@ -189,7 +209,7 @@ test('malformed activity stays visibly unknown while valid answer statistics rem
     assert.match(plain(html), /Practice days — Current streak — Best streak —/);
     assert.match(html, /Practice statistics unavailable/);
     assert.doesNotMatch(html, /Day tracking starts/);
-    assert.match(html, /75% accuracy/);
-    assert.match(html, /40% accuracy/);
+    assert.match(html, /75% graded accuracy/);
+    assert.match(html, /40% graded accuracy/);
   }
 });

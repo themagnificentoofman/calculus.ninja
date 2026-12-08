@@ -2,6 +2,7 @@
 
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import type { GameSession } from '@/lib/game-progress';
+import { roundAnswerActionsSupported } from '@/lib/game-progress';
 import { answerSubmissionError } from '@/lib/api-request.mjs';
 import { displayVerdict } from '@/lib/math-answer/feedback.mjs';
 import { gameProgress } from '@/lib/game-session';
@@ -11,6 +12,7 @@ import { ContentAttribution } from './ContentAttribution';
 import { MathDisplay } from './MathDisplay';
 import { ProblemReference } from './ProblemReference';
 import { QuestionAssumptions } from './QuestionAssumptions';
+import { QuestionSkipControl } from './QuestionSkipControl';
 
 const Editor = lazy(() => import('./MathAnswerEditor'));
 
@@ -53,10 +55,11 @@ export function FreeResponseQuestionPanel({
   // A competitive result is private to its player. Worked answers wait for the
   // shared round to end, including when this player has finished first.
   const practice = game.mode === 'test';
+  const actionsSupported = roundAnswerActionsSupported(game);
   const canReview = practice || game.status === 'finished';
   const context = practice ? 'practice' : game.mode === 'rapid' ? 'timed' : 'competitive';
-  const submit = async (action: 'fr-submit' | 'fr-skip' | 'fr-reveal') => {
-    if (busy.current || answer || disabled || game.status !== 'active') return;
+  const submit = async (action: 'fr-submit' | 'fr-skip') => {
+    if (busy.current || answer || disabled || !actionsSupported || game.status !== 'active') return;
     busy.current = true;
     setPending(true);
     onPendingChange?.(true);
@@ -85,7 +88,7 @@ export function FreeResponseQuestionPanel({
   const shownCopy = displayVerdict(shown, { context });
   const canonical = (question as typeof question & { canonicalAnswer?: string }).canonicalAnswer;
   const lastQuestion = index + 1 >= (game.questions?.length || 0);
-  const closed = disabled || game.status !== 'active';
+  const closed = disabled || !actionsSupported || game.status !== 'active';
 
   return <>
     <section className="mb-5 min-w-0 rounded-3xl border border-zinc-800 bg-zinc-900/80 p-5 sm:p-8">
@@ -107,11 +110,10 @@ export function FreeResponseQuestionPanel({
     {error && <p className="my-4 rounded-xl border border-amber-400/40 p-4 text-amber-200" role="alert">{error}</p>}
     {!answer && <div className="my-5 flex flex-wrap gap-3">
       <button type="button" disabled={pending || closed} onClick={() => void submit('fr-submit')} className="min-h-12 rounded-xl bg-emerald-400 px-5 py-3 font-semibold text-zinc-950 disabled:opacity-50">{pending ? 'Saving…' : 'Submit answer'}</button>
-      <button type="button" disabled={pending || closed} onClick={() => void submit('fr-skip')} className="min-h-12 rounded-xl border border-zinc-600 px-5 py-3 disabled:opacity-50">{practice ? 'Skip and review' : 'Skip question'}</button>
-      {practice && <button type="button" disabled={pending || closed} onClick={() => void submit('fr-reveal')} className="min-h-12 rounded-xl border border-zinc-600 px-5 py-3 disabled:opacity-50">Reveal solution</button>}
+      <QuestionSkipControl game={game} responseFormat="free-response" disabled={closed} pending={pending} onSkip={() => void submit('fr-skip')} />
     </div>}
     {shown && <section className="my-5 rounded-2xl border border-zinc-700 bg-zinc-900 p-5" aria-live="polite">
-      <h2 className="text-lg font-semibold">{shownCopy.label}</h2>
+      <h2 className={`text-lg font-semibold ${answer?.finalization === 'skipped' ? 'text-amber-300' : ''}`}>{shownCopy.label}</h2>
       <p className="mt-2 text-zinc-300">{shownCopy.feedback}</p>
       {shown.interpretation && <><p className="mt-4 text-xs text-zinc-400">Interpreted input</p><MathDisplay math={shown.interpretation} block /></>}
       {!answer && <p className="mt-3 text-sm text-zinc-400">This outcome has not been counted as a wrong answer. Your draft remains editable.{!practice && (game.mode === 'rapid' ? ' The clock continues while you edit.' : ' The round continues while you edit.')}</p>}

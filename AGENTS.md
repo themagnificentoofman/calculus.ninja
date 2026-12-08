@@ -24,6 +24,7 @@ This policy does not grant merge, deployment, messaging, spending, or scientific
 ## UI hotfix policy — November 9, 2026
 
 - UI elements appear immediately. Do not add slide-in, fade-in, staggered entrance, scale-in or animated exit effects unless the user explicitly requests an exception. Preserve functional loading indicators and direct interaction feedback.
+- Text hyperlinks and link-style text actions are green and have no underline at rest. Underline them only during pointer hover or an active press, including touch; keep keyboard focus visibly outlined. Use the shared stylesheet and the [writing guide](docs/engineering/WRITING.md) for this site-wide preference. Purpose-built button, card and primary-navigation controls retain their control styling, and mathematical underlines retain their meaning.
 - A settings save operation has one canonical, icon-bearing Save Changes button. Child sections must not add competing save controls. The button is disabled and visibly dimmed while saving or when current values match persisted values, including after reverting an edit.
 - Check the complete composed settings page, including child sections, when adding preferences. Confirm profile fields and all preference switches use the same save operation, and check clean, edited, reverted, saving, success and failure states.
 - Carry hotfixes into unfinished milestone work without overwriting its changes. Preserve checkpoint evidence and document the new release baseline in the continuation prompt.
@@ -61,8 +62,9 @@ This policy does not grant merge, deployment, messaging, spending, or scientific
 
 ## Gameplay progress
 
-- Keep multiple-choice and free-response accuracy separate, using their recorded graded answers. Both formats award the same ordinary XP to the account and the answered problem's topic. Follow the [gameplay progress contract](docs/milestone4/MIXED-ROUND-AMENDMENT.md#gameplay-progress) for qualifying activity and UTC day boundaries.
-- Practice days and streaks measure actual gameplay participation. Study visits and marks, presence, round creation, replay and duplicate submissions cannot advance them. Do not infer earlier practice days from incomplete history or treat missing tracking as zero lifetime activity.
+- Keep multiple-choice and free-response results separate, each with Correct, Incorrect and Skipped outcomes. Rings include finalized skips; graded accuracy includes only correct and incorrect answers. A skip earns no answer credit, XP or wrong-answer penalty. Both formats award the same ordinary XP to the account and the answered problem's topic. Follow the [gameplay progress contract](docs/milestone4/MIXED-ROUND-AMENDMENT.md#gameplay-progress) for qualifying activity and UTC day boundaries.
+- Practice days and streaks measure actual submitted answers. Skips, reveals, Study visits and marks, presence, round creation, replay and duplicate submissions cannot advance them. Do not infer earlier practice days from incomplete history or treat missing tracking as zero lifetime activity.
+- Use one skip control per answer format. Test opens review after a skip; new timed and competitive rounds keep solutions behind the end-of-round gate. Version new skip behavior at issuance, preserve older round contracts, and retain historical Revealed records even when the overview groups them under Skipped.
 - Keep the home overview focused on answer-format rings and practice activity. Preserve the separate topic XP panel; do not add correctness streaks, quests, achievements or Study progress to this overview. Use text labels and counts alongside ring colors, and distinguish an empty history from unavailable statistics.
 
 ## Production QA data

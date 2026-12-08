@@ -43,6 +43,7 @@ test('exact prepared mixed, pure FR and pure MC snapshots produce bounded proofs
  for(const options of [{},{frOnly:true,rounds:2},{mcOnly:true}]){
   const f=await setup(options);try{
    const original=structuredClone(f.context),proof=await validate(f);
+   assert.equal(f.context.set.mcSkipVersion,1);
    assert.deepEqual(Object.keys(proof).sort(),['history_token','incarnation','epoch','authorization_deadline'].sort());assert.equal(proof.epoch,7);assert.equal(proof.incarnation,incarnation);assert.equal(proof.history_token,f.context.historyToken);assert(Object.isFrozen(proof));assert(proof.authorization_deadline<=f.expected.intent_expires);assert.deepEqual(f.context,original);
    assert.equal(f.calls.length,options.frOnly||options.mcOnly?2:3);assert.equal(f.sql.prepare('SELECT count(*) n FROM round_authorizations').get().n,0);
    const issued=await authorizeRound(f.db,f.expected,()=>validate(f));assert.equal(issued.status,'authorized');
@@ -51,7 +52,7 @@ test('exact prepared mixed, pure FR and pure MC snapshots produce bounded proofs
 });
 test('registry, policy, selected payload and horizon changes reject before catalog reads',async()=>{
  const f=await setup();try{
-  for(const change of [c=>c.set.questions[0].explanation=['forged'],c=>c.set.policy.registryHash='a'.repeat(64),c=>c.identity.request.options={newField:true},c=>c.intent.state='CANCELLED',c=>c.control.enabled=false]){
+  for(const change of [c=>c.set.questions[0].explanation=['forged'],c=>c.set.policy.registryHash='a'.repeat(64),c=>c.identity.request.options={newField:true},c=>c.intent.state='CANCELLED',c=>c.control.enabled=false,c=>{delete c.set.mcSkipVersion;},c=>c.set.mcSkipVersion=2]){
    const c=structuredClone(f.context);change(c);await assert.rejects(validatePreparedAuthorization(f.db,f.expected,c,f.options));assert.equal(f.calls.length,0);
   }
   await assert.rejects(validatePreparedAuthorization(f.db,f.expected,f.context,{...f.options,rounds:2}),/strict horizon/);
@@ -82,7 +83,7 @@ test('reconstruction catches saved presentation corruption even with internally 
   const f=await setup();try{
    const c=structuredClone(f.context),mc=c.set.questions.find(q=>q.responseFormat!=='free-response'),fr=c.set.questions.find(q=>q.responseFormat==='free-response');
    if(kind==='statement')mc.latexProblem='Different question';if(kind==='choice')mc.options[0]='999';if(kind==='duplicate-order')mc.choiceOrder[0]=mc.choiceOrder[1];if(kind==='solution')fr.explanation=['Different explanation'];if(kind==='contract')fr.freeResponse.instructions=fr.answerInstructions='Different instructions';
-   c.set.selectionHash=c.intent.selectionHash=await frDigest({selected:{questions:c.set.questions,relaxation:c.set.relaxation,diagnostics:c.set.diagnostics},policy:c.set.policy});
+   c.set.selectionHash=c.intent.selectionHash=await frDigest({selected:{questions:c.set.questions,relaxation:c.set.relaxation,diagnostics:c.set.diagnostics},policy:c.set.policy,mcSkipVersion:1});
    const expected={...f.expected,selection_hash:c.set.selectionHash};
    await assert.rejects(validatePreparedAuthorization(f.db,expected,c,f.options),kind==='duplicate-order'?/saved choice order/:/presentation changed/);
   }finally{f.close();}
@@ -95,6 +96,37 @@ test('bounded payload adapter rejects corrupt hashes and duplicate result identi
    await assert.rejects(validatePreparedAuthorization(db,f.expected,f.context,f.options),kind==='hash'?/hash mismatch/:/duplicate/);
   }finally{f.close();}
  }
+});
+test('D1 authorization preserves unmarked saved contracts and rejects unknown capability versions even with a matching digest',async()=>{
+ const f=await setup({mcOnly:true});try{
+  for(const version of [undefined,2]){
+   const c=structuredClone(f.context);
+   if(version===undefined)delete c.set.mcSkipVersion;else c.set.mcSkipVersion=version;
+   const selected={questions:c.set.questions,relaxation:c.set.relaxation,diagnostics:c.set.diagnostics};
+   c.set.selectionHash=c.intent.selectionHash=await frDigest({selected,policy:c.set.policy,...(version===undefined?{}:{mcSkipVersion:version})});
+   const expected={...f.expected,selection_hash:c.set.selectionHash};
+   if(version===undefined)assert.equal((await validatePreparedAuthorization(f.db,expected,c,f.options)).epoch,7);
+   else{f.calls.length=0;await assert.rejects(validatePreparedAuthorization(f.db,expected,c,f.options),/Unsupported prepared round version/);assert.equal(f.calls.length,0);}
+  }
+ }finally{f.close();}
+});
+test('an unmarked historical prepared MC ticket activates with its original replay and answer capabilities',async()=>{
+ const f=await setup({mcOnly:true});try{
+  // Exact former preparation codec: the selected payload and policy are
+  // unchanged, and the historical digest contains no capability marker.
+  const path='questionSets/'+f.identity.id,set=f.docs.get(path),intent=f.docs.get('roundIntents/'+f.identity.id);
+  delete set.mcSkipVersion;
+  set.selectionHash=intent.selectionHash=await frDigest({selected:{questions:set.questions,relaxation:set.relaxation,diagnostics:set.diagnostics},policy:set.policy});
+  set.binding=intent.binding=await frDigest({version:intent.version,id:f.identity.id,requestHash:f.identity.requestHash,selectionHash:intent.selectionHash,controlVersion:intent.controlVersion});
+  const context=await f.service.readForAuthorization(f.identity),expected=await f.service.readAuthorizationIdentity(f.identity);
+  const ticket=await authorizeRound(f.db,expected,()=>validatePreparedAuthorization(f.db,expected,context,f.options));
+  assert.equal(ticket.status,'authorized');
+  const active=await f.service.activate(f.identity,ticket.receipt);
+  assert.equal(active.game.mcSkipVersion,undefined);assert.equal(active.game.replayVersion,1);
+  assert.equal(f.docs.get('roundActivations/'+active.id).mcSkipVersion,undefined);
+  assert.equal(f.docs.get('replayManifests/'+active.id).settings.mcSkipVersion,undefined);
+  assert.deepEqual(await f.service.recoverActive(f.identity),active);
+ }finally{f.close();}
 });
 test('epoch changes after exact validation prevent insertion; committed receipt recovers before revalidation',async()=>{
  const f=await setup();try{
@@ -124,11 +156,13 @@ test('a real local D1 proof activates exact mixed content and replay atomically 
   const ticket=await authorizeRound(f.db,f.expected,()=>validate(f));
   const result=await f.service.activate(f.identity,ticket.receipt),id=f.identity.id;
   assert.equal(result.id,id);assert.equal(result.game.responseFormat,'mixed');
+  assert.equal(result.game.mcSkipVersion,1);assert.equal(f.docs.get('roundActivations/'+id).mcSkipVersion,1);
   assert.deepEqual(f.docs.get('gameSecrets/'+id).questions,f.selection.questions);
   assert.deepEqual(f.docs.get('replayContent/'+id).questions,f.selection.questions);
   assert.equal(f.docs.get('roundIntents/'+id).state,'ISSUED');assert.equal(f.docs.get('roundActivations/'+id).receipt.body_hash,ticket.receipt.body_hash);
   assert.equal(f.docs.get('bankRecent/alice').issuanceGeneration,2);assert(f.docs.get('bankRecent/alice').reservations.every(r=>r.stage==='issued'));
   assert.equal(f.docs.get('replayManifests/'+id).replayVersion,2);assert.equal(f.docs.get('replayManifests/'+id).chunkCount,1);
+  assert.equal(f.docs.get('replayManifests/'+id).settings.mcSkipVersion,1);
   assert(result.game.questions.every(q=>!Object.hasOwn(q,'freeResponse')&&!Object.hasOwn(q,'explanation')&&!Object.hasOwn(q,'correctIndex')));
   assert.deepEqual(await f.service.recoverActive(f.identity),result);
  }finally{f.close();}

@@ -5,10 +5,12 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { build } from 'vite';
 import { playerView } from '../lib/server/game-engine.ts';
-import { reconcileGameSnapshot } from '../lib/game-snapshots.ts';
+import { reconcileGameSnapshot, rapidQuestionAdvance } from '../lib/game-snapshots.ts';
 
 let outputDir, gameProgress, nextRequest;
 const originalFetch = globalThis.fetch;
+const originalStorage = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+const local = new Map();
 const listeners = new Map();
 const auth = { currentUser: { uid: 'alice', getIdToken: async () => 'synthetic-token' } };
 const harness = { auth, listen(key, next) {
@@ -18,10 +20,11 @@ const harness = { auth, listen(key, next) {
 } };
 before(async () => {
   globalThis.__calculusRecoveryTest = harness;
-  globalThis.fetch = async (url, options) => new Promise(resolve => {
+  Object.defineProperty(globalThis, 'localStorage', {configurable: true, value: {getItem: key => local.get(key) ?? null, setItem: (key, value) => local.set(key, value)}});
+  globalThis.fetch = async (url, options) => new Promise((resolve, reject) => {
     assert(nextRequest, 'each transport request must be expected');
     const receive = nextRequest; nextRequest = null;
-    receive({ body: JSON.parse(options.body), reply: body => resolve(Response.json(body)) });
+    receive({ body: JSON.parse(options.body), reply: (body, status = 200) => resolve(Response.json(body, {status})), fail: reject });
   });
   await mkdir('.sites-runtime/tests', { recursive: true });
   outputDir = await mkdtemp(path.resolve('.sites-runtime/tests/game-session-recovery-'));
@@ -47,6 +50,8 @@ before(async () => {
 });
 after(async () => {
   globalThis.fetch = originalFetch;
+  if (originalStorage) Object.defineProperty(globalThis, 'localStorage', originalStorage);
+  else delete globalThis.localStorage;
   delete globalThis.__calculusRecoveryTest;
   if (outputDir) await rm(outputDir, { recursive: true, force: true });
 });
@@ -180,4 +185,118 @@ test('sequence exposure copies saved metadata and historical snapshots retain mo
   assert.equal(reconcileGameSnapshot(historical.game, wire(undefined).game), historical.game);
   const active = wire(undefined, { finalized: true }).game;
   assert.equal(reconcileGameSnapshot(active, wire(undefined).game), active);
+});
+
+const skippedChoice = {responseFormat: 'multiple-choice', finalization: 'skipped', outcome: 'skipped', xp: 0, timeMs: 1000,
+  serverEventId: 'mc-skip-event', requestId: 'saved-skip', acceptedAt: 1000};
+function choiceWire(sequence, {mode = 'test', status = 'active', skipped = true, completed = false, mcSkipVersion = 1} = {}) {
+  const choice = {responseFormat: 'multiple-choice', latexProblem: 'x=1', options: ['1', '2', '3', '4'], correctIndex: 0,
+    explanation: ['A saved choice solution.'], topic: 'integration', difficulty: 'easy'};
+  return playerView({mode, status, mcSkipVersion, players: ['alice', 'bob'], scores: {alice: Number(completed), bob: 0},
+    questions: [choice, choice], replayVersion: 2, replaySequence: sequence,
+    answers: {alice: {...(skipped ? {0: skippedChoice} : {}), ...(completed ? {1: {selectedOption: 0, correct: true, xp: 10, timeMs: 2000}} : {})}, bob: {}},
+  }, 'alice');
+}
+
+test('an uncertain MC skip retries the same action and identity without inventing a choice or grade', async () => {
+  const id = 'mc-skip-lost-response';
+  const first = await request(() => gameProgress.skipMultipleChoice(id, 'alice', 0));
+  assert.equal(first.body.action, 'mc-skip');
+  assert.equal(first.body.index, 0);
+  assert.equal(Object.hasOwn(first.body, 'selectedOption'), false);
+  first.fail(new Error('Synthetic lost response'));
+  await assert.rejects(first.pending);
+  const retry = await request(() => gameProgress.skipMultipleChoice(id, 'alice', 0));
+  assert.deepEqual(retry.body, first.body);
+  retry.reply({...choiceWire(4), answer: skippedChoice, duplicate: true});
+  const saved = await retry.pending;
+  assert.equal(saved.duplicate, true);
+  assert.equal(saved.game.answers.alice[0].finalization, 'skipped');
+  assert.equal(Object.hasOwn(saved.game.answers.alice[0], 'correct'), false);
+  assert.equal(Object.hasOwn(saved.game.answers.alice[0], 'selectedOption'), false);
+  assert.deepEqual(saved.game.questions[0].explanation, ['A saved choice solution.']);
+});
+
+test('delayed MC skip responses cannot replace later answers or reopen finished rounds', async () => {
+  for (const mode of ['test', 'rapid', 'pvp', 'multiplayer']) {
+    const id = 'mc-skip-delayed-' + mode, views = [];
+    const stop = gameProgress.watchGame(id, 'alice', view => views.push(view), assert.fail);
+    deliver(id, choiceWire(2, {mode, skipped: false}));
+    const waiting = await request(() => gameProgress.skipMultipleChoice(id, 'alice', 0));
+    const latest = choiceWire(8, {mode, status: 'finished', completed: true});
+    deliver(id, latest, 'alice', mode === 'multiplayer');
+    waiting.reply({...choiceWire(4, {mode}), answer: skippedChoice, duplicate: false});
+    const result = await waiting.pending;
+    assert.equal(result.game.status, 'finished');
+    assert.equal(result.game.replaySequence, 8);
+    assert.equal(result.game.answers.alice[0].finalization, 'skipped');
+    assert.equal(result.game.answers.alice[1].correct, true);
+    assert.equal(result.game.scores.alice, 1);
+    deliver(id, choiceWire(3, {mode, skipped: false}));
+    assert.equal(views.at(-1).status, 'finished');
+    assert.deepEqual(views.at(-1).answers.alice[0], skippedChoice);
+    stop();
+  }
+});
+
+test('a denied skip retains its pending identity and a newer accepted answer remains the saved outcome', async () => {
+  const id = 'mc-skip-denied';
+  const denied = await request(() => gameProgress.skipMultipleChoice(id, 'alice', 0));
+  denied.reply({error: 'Skipping is unavailable for this round.'}, 409);
+  await assert.rejects(denied.pending);
+  const retry = await request(() => gameProgress.skipMultipleChoice(id, 'alice', 0));
+  assert.equal(retry.body.requestId, denied.body.requestId);
+  const graded = {selectedOption: 0, correct: true, xp: 10, timeMs: 500};
+  const concurrent = choiceWire(5, {skipped: false});
+  concurrent.progress.answers = {0: graded};
+  concurrent.game.scores.alice = 1;
+  retry.reply({...concurrent, answer: graded, duplicate: true});
+  const result = await retry.pending;
+  assert.equal(result.game.answers.alice[0].correct, true);
+  assert.equal(result.game.answers.alice[0].finalization, undefined);
+});
+
+test('a skip received during asynchronous browser-view restoration supersedes its earlier selected option', async () => {
+  for (const mode of ['test', 'pvp', 'multiplayer']) {
+    const id = 'restore-skip-' + mode;
+    let release, finishRestore;
+    const captured = new Promise(resolve => { release = resolve; });
+    const restored = new Promise(resolve => { finishRestore = resolve; });
+    let restoring = false;
+    const stop = gameProgress.watchGame(id, 'alice', async first => {
+      if (restoring) return;
+      restoring = true;
+      const localView = await captured;
+      // This is the same cache boundary used after capturedView resolves in
+      // the pages; the earlier callback must not restore its old answer map.
+      const latest = gameProgress.reconcileGame(id, 'alice', first);
+      finishRestore({latest, localView});
+    }, assert.fail);
+    deliver(id, choiceWire(1, {mode, skipped: false}));
+    deliver(id, choiceWire(3, {mode}));
+    release({index: 0, selectedOption: 2});
+    const {latest, localView} = await restored;
+    assert.equal(localView.selectedOption, 2);
+    assert.equal(latest.replaySequence, 3);
+    assert.equal(latest.answers.alice[0].finalization, 'skipped');
+    assert.equal(latest.answers.alice[0].selectedOption, undefined);
+    assert.equal(latest.answers.alice[0].correct, undefined);
+    stop();
+  }
+});
+
+test('Rapid advances a peer-finalized question once without disrupting an in-flight local answer or an unsubmitted choice', async () => {
+  const id = 'rapid-peer-skip', views = [];
+  const stop = gameProgress.watchGame(id, 'alice', view => views.push(view), assert.fail);
+  deliver(id, choiceWire(1, {mode: 'rapid', skipped: false}));
+  assert.equal(rapidQuestionAdvance(views.at(-1), 'alice', 0, false), null);
+  deliver(id, choiceWire(3, {mode: 'rapid'}));
+  assert.equal(rapidQuestionAdvance(views.at(-1), 'alice', 0, true), null, 'a pending local request owns its response');
+  assert.equal(rapidQuestionAdvance(views.at(-1), 'alice', 0, false), 1);
+  assert.equal(rapidQuestionAdvance(views.at(-1), 'alice', 1, false), null, 'the next unanswered question keeps its local selection');
+  assert.equal(rapidQuestionAdvance({...views.at(-1), mode: 'test'}, 'alice', 0, false), null, 'Test retains its review step');
+  assert.equal(rapidQuestionAdvance({...views.at(-1), status: 'finished'}, 'alice', 0, false), null, 'finished-round UI takes precedence');
+  const fr = {...views.at(-1), answers: {alice: {0: {...savedAnswer, finalization: 'skipped', correct: undefined, outcome: 'skipped'}}}};
+  assert.equal(rapidQuestionAdvance(fr, 'alice', 0, false), 1, 'the same advancement applies to saved free responses');
+  stop();
 });

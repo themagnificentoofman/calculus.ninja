@@ -19,7 +19,7 @@ export const recordedResultLabel = (outcome: unknown) =>
 export const recordedSubmissionLabel=(status:unknown)=>lookup({idle:'Not submitted',pending:'Sending',accepted:'Saved',rejected:'Response not confirmed'},status)||'Status unavailable';
 const events:Record<ClientEventType|ServerEventType,string>={
  session_open:'Recording started',question_displayed:'Question shown',selection_changed:'Choice changed',submission_started:'Answer submission started',submission_rejected:'Submission not confirmed',answer_response:'Answer response received',feedback_displayed:'Feedback shown',next:'Next question requested',automatic_advance:'Advanced to next question',visibility_hidden:'Page hidden',visibility_visible:'Page visible',disconnect:'Connection lost',reconnect:'Connection restored',page_leave:'Page left',session_closed:'Recording ended',result_displayed:'Result shown',capture_gap:'Recording gap',
- round_created:'Round created',participant_joined:'Player joined',participant_left:'Player left',countdown_start:'Countdown started',round_start:'Round started',answer_accepted:'Answer saved',answer_rejected:'Answer not accepted',answer_ungraded:'Answer saved without grading',answer_finalized:'Answer finalized',score_progress:'Score and progress recorded',deadline_changed:'Time remaining changed',round_end:'Round ended',final_result:'Final result saved',
+ round_created:'Round created',participant_joined:'Player joined',participant_left:'Player left',countdown_start:'Countdown started',round_start:'Round started',answer_accepted:'Answer saved',answer_rejected:'Answer not accepted',answer_ungraded:'Answer saved without grading',answer_finalized:'Answer finalized',answer_skipped:'Question skipped',score_progress:'Score and progress recorded',deadline_changed:'Time remaining changed',round_end:'Round ended',final_result:'Final result saved',
 };
 export const recordedEventLabel=(type:unknown)=>lookup(events,type)||'Recorded activity';
 export function recordedDeviceSessions(events:{source?:unknown;segmentId?:unknown}[]){
@@ -41,7 +41,7 @@ export function recordedSettingRows(manifest:ReplayManifest):[string,string][]{
  if(validQuestionMix(mix,count)){
   rows.push(['Question types',`${mix.multipleChoice} multiple choice · ${mix.freeResponse} free response`]);
   rows.push(['Question order',mix.order==='mcq-first'?'Multiple choice first':mix.order==='frq-first'?'Free response first':'Uniformly shuffled']);
- }else rows.push(['Question types',manifest.replayVersion===1?'Multiple choice':'Not recorded']);
+ }else rows.push(['Question types',manifest.replayVersion===1||settings.responseFormat==='multiple-choice'?'Multiple choice':settings.responseFormat==='free-response'?'Free response':'Not recorded']);
  // First-to-score settings retain the unused timer preference. Do not present
  // that value as the duration of the recorded target-score round.
  if((manifest.mode==='rapid'||manifest.mode==='multiplayer'&&settings.winCondition==='time_limit')&&typeof settings.timeLimit==='number'&&Number.isFinite(settings.timeLimit)&&settings.timeLimit>0)rows.push(['Time limit',`${settings.timeLimit} seconds`]);

@@ -98,7 +98,7 @@ export function createGameApi(deps: { store: Store; bridge?:unknown; verify: (to
         if (body.action === 'invite_accept') return response(await games.acceptInvite(uid, body.id));
         return response(await socialAction(deps.store, uid, body.action, body, deps.now?.()));
       }
-      const fields: Record<string, string[]> = { create: ['questionSetId', 'mode', 'options'], join: ['gameId', 'mode','seatOperationId'], heartbeat: ['gameId','seatOperationId'], sweep: ['mode'], answer: ['gameId', 'index', 'selectedOption','requestId'], 'fr-submit':['gameId','index','source','requestId'],'fr-skip':['gameId','index','requestId'],'fr-reveal':['gameId','index','requestId'], start: ['gameId'], leave: ['gameId','seatOperationId'], view: ['gameId'], complete: ['gameId'], claim: ['gameId'], chat: ['gameId', 'text'], sync: [] };
+      const fields: Record<string, string[]> = { create: ['questionSetId', 'mode', 'options'], join: ['gameId', 'mode','seatOperationId'], heartbeat: ['gameId','seatOperationId'], sweep: ['mode'], answer: ['gameId', 'index', 'selectedOption','requestId'], 'mc-skip':['gameId','index','requestId'], 'fr-submit':['gameId','index','source','requestId'],'fr-skip':['gameId','index','requestId'],'fr-reveal':['gameId','index','requestId'], start: ['gameId'], leave: ['gameId','seatOperationId'], view: ['gameId'], complete: ['gameId'], claim: ['gameId'], chat: ['gameId', 'text'], sync: [] };
       if (typeof body.action !== 'string' || !Object.hasOwn(fields, body.action)) throw new GameError('Unsupported game action.');
       only(body, ['action', ...fields[body.action]]);
       if (body.action === 'sync') { await games.sync(uid); return response({ ok: true }); }

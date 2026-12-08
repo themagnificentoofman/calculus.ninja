@@ -141,14 +141,15 @@ test('Server-authoritative games and Firestore attack tests', {skip:!enabled,tim
    assert.equal((await send(0,'','invalid_source')).duplicate,true);await call('games',{action:'fr-submit',gameId:id,index:0,source:'1/2',requestId:'invalid_source'},409);
    const results=await Promise.all([send(0,'2/4','graded_source'),send(0,'2/4','graded_source')]);assert.equal(results.filter(r=>r.duplicate).length,1);assert.equal((await a.profile()).xp,10);assert.equal(results[0].progress.reviews[0].canonicalAnswer,'1/2');
    assert.deepEqual((await store.get(`bankRecent/${a.uid}`)).reservations.map(r=>r.problemId),[questions[1].problemId]);
-   const completed=await call('games',{action:'fr-reveal',gameId:id,index:1,requestId:'reveal_second'});assert.equal(completed.game.status,'finished');assert.deepEqual(completed.progress.freeResponseSummary,{correct:1,incorrect:0,graded:1,skipped:0,revealed:1,ungradedSubmissions:1,finalized:2,total:2});
-   assert.equal((await store.get(`bankRecent/${a.uid}`)).reservations.length,0,'final exposure transfers to retained attempts without grading the reveal');
+   await call('games',{action:'fr-reveal',gameId:id,index:1,requestId:'reveal_second'},409);
+   const completed=await call('games',{action:'fr-skip',gameId:id,index:1,requestId:'skip_second'});assert.equal(completed.game.status,'finished');assert.deepEqual(completed.progress.freeResponseSummary,{correct:1,incorrect:0,graded:1,skipped:1,revealed:0,ungradedSubmissions:1,finalized:2,total:2});
+   assert.equal((await store.get(`bankRecent/${a.uid}`)).reservations.length,0,'final exposure transfers to retained attempts without grading the skip');
    const profile=await a.profile();assert.equal(profile.correctAnswers,0);assert.equal(profile.answeredQuestions,0);assert.equal(profile.ratedGames,0);assert.equal(profile.xp,10);
    assert.equal(profile.topicXp.integration,10);assert.equal(profile.gameplayActivity.practiceDays,1);
    assert.equal(profile.gameplayActivity.firstTrackedAt,results[0].answer.acceptedAt);
    const replay=createReplayApi({store,now:()=>clock,verify:async token=>identities.get(token)});
    const read=async body=>{const response=await replay(new Request('https://test.invalid/api/replay',{method:'POST',headers:{authorization:`Bearer ${a.token}`,'content-type':'application/json'},body:JSON.stringify(body)}));assert.equal(response.status,200);return response.json();};
-   const recording=await loadReplay(id,read),analysis=roundAnalysis(recording);assert.equal(recording.manifest.replayVersion,2);assert.equal(analysis.overall.correct,1);assert.equal(analysis.overall.attempted,1);assert.equal(analysis.overall.revealed,1);assert.equal(analysis.overall.ungradedSubmissions,1);assert.equal(analysis.overall.accuracy,100);
+   const recording=await loadReplay(id,read),analysis=roundAnalysis(recording);assert.equal(recording.manifest.replayVersion,2);assert.equal(analysis.overall.correct,1);assert.equal(analysis.overall.attempted,1);assert.equal(analysis.overall.skipped,1);assert.equal(analysis.overall.revealed,0);assert.equal(analysis.overall.ungradedSubmissions,1);assert.equal(analysis.overall.accuracy,100);
   });
   await t.test('An exhausted FR submission recovers only its exact committed receipt',async()=>{
    const f=await freeResponseFixture(),questions=await freeResponseQuestions([f.record],f.admissions);
@@ -332,7 +333,41 @@ test('Server-authoritative games and Firestore attack tests', {skip:!enabled,tim
     // must retain both answers and award each answer and match exactly once.
     const submit = (player, source) => player.call('games', {action: 'fr-submit', gameId: id,
       index: 1, source, requestId: 'shared_fr_final'});
-    const responses = await Promise.all([submit(a, '2x'), submit(a, '2x'), submit(b, 'x+x'), submit(b, 'x+x')]);
+    const traces=[];
+    const traceError=error=>({name:error?.name,class:error?.constructor?.name,...(typeof error?.status==='number'?{status:error.status}:{})});
+    const tracedSubmit=async(player,source,slot)=>{
+      const trace={slot,attemptCount:0,attempts:[],recovery:null};traces.push(trace);
+      const tracedStore={...store,
+        get:async path=>{try{return await store.get(path);}catch(error){trace.failure={phase:'preflight',...traceError(error)};throw error;}},
+        transaction:async(write,readCommitted)=>{
+          try{return await store.transaction(async tx=>{
+            const attempt={reads:0,writes:0};trace.attemptCount++;if(trace.attempts.length<6)trace.attempts.push(attempt);
+            try{
+              const result=await write({get:async path=>{attempt.reads++;return tx.get(path);},set:(path,value)=>{attempt.writes++;tx.set(path,value);},delete:path=>{attempt.writes++;tx.delete(path);}});
+              attempt.duplicate=result?.duplicate===true;return result;
+            }catch(error){attempt.failure=traceError(error);throw error;}
+          },readCommitted?async get=>{
+            const recovery={reads:0};trace.recovery=recovery;
+            try{
+              const result=await readCommitted(async path=>{recovery.reads++;const value=await get(path);if(path.startsWith('frSubmissions/'))recovery.receiptPresent=!!value;return value;});
+              recovery.returned=result!==null;return result;
+            }catch(error){recovery.failure=traceError(error);throw error;}
+          }:undefined);}catch(error){trace.failure={phase:'transaction',...traceError(error)};throw error;}
+        },
+      };
+      const client=createGameApi({store:tracedStore,now:()=>clock,verify:async token=>identities.get(token),select:async()=>{throw Error('Unexpected selection');},quota:async()=>true});
+      const response=await client('games',new Request('https://test.invalid/api/games',{method:'POST',headers:{authorization:'Bearer '+player.token,'content-type':'application/json'},body:JSON.stringify({action:'fr-submit',gameId:id,index:1,source,requestId:'shared_fr_final'})}));
+      const body=await response.json();trace.status=response.status;return {status:response.status,body};
+    };
+    // Keep every first request in flight until it has completed, even when one
+    // is unconfirmed. Trace only bounded counters and error classes, never
+    // credentials, math source, document IDs or provider transaction tokens.
+    const settled=await Promise.allSettled([tracedSubmit(a,'2x','a1'),tracedSubmit(a,'2x','a2'),tracedSubmit(b,'x+x','b1'),tracedSubmit(b,'x+x','b2')]);
+    if(process.env.CALCULUS_TRACE_MIXED_FINALS==='1'||settled.some(result=>result.status==='rejected'||result.value.status!==200)){
+      const state=await store.get('gameSecrets/'+id),receipts=await Promise.all([a,b].map(player=>store.get(`frSubmissions/${player.uid}_${id}_shared_fr_final`)));
+      t.diagnostic('Mixed final-answer transaction trace '+JSON.stringify({mode,requests:traces,receiptPresent:receipts.map(Boolean),finalized:[a,b].map(player=>!!state.answers?.[player.uid]?.[1]),status:state.status}));
+    }
+    const responses=settled.map(result=>{assert.equal(result.status,'fulfilled');assert.equal(result.value.status,200,JSON.stringify(result.value.body));return result.value.body;});
     assert.equal(responses.filter(result => result.duplicate).length, 2);
     const active = responses.filter(result => result.game.status === 'active');
     assert(active.length > 0);
@@ -506,6 +541,80 @@ test('Server-authoritative games and Firestore attack tests', {skip:!enabled,tim
       assert.equal(profile.gameplayActivity.firstTrackedAt, firstAt);
       assert.equal(profile.gameplayActivity.lastPracticeDay, Math.floor(final.answer.acceptedAt / 86_400_000));
     } finally {clock = previousClock;}
+  });
+  await t.test('MC skips commit once in every mode with private counters and the saved review gate',async()=>{
+   const previousClock=clock,outsider=await actor();
+   try{for(const mode of ['test','rapid','pvp','multiplayer']){
+    const a=await actor(),b=['pvp','multiplayer'].includes(mode)?await actor():null;
+    const id=await game(a,mode,'easy',2,{settings:{winCondition:'time_limit',targetScore:5,timeLimit:30,penalties:true}});
+    assert.equal((await a.game(id)).mcSkipVersion,1);
+    if(b)await b.call('games',{action:'join',gameId:id,mode});
+    if(mode==='multiplayer')await a.call('games',{action:'start',gameId:id});
+    if(['rapid','pvp'].includes(mode))await a.call('games',{action:'mc-skip',gameId:id,index:0,requestId:'before_start_skip'},409);
+    clock+=4000;
+    const initial=await a.game(id),request={action:'mc-skip',gameId:id,index:0,requestId:'first_mc_skip'};
+    await outsider.call('games',request,403);
+    await a.call('games',{...request,index:1},409);
+    const results=await Promise.all([a.call('games',request),a.call('games',request)]);
+    assert.equal(results.filter(r=>r.duplicate).length,1);assert.deepEqual(results[0].answer,results[1].answer);
+    assert.equal(results[0].answer.finalization,'skipped');assert.equal(results[0].answer.correct,undefined);assert.equal(results[0].answer.selectedOption,undefined);
+    assert.equal(results[0].game.scores[a.uid],0);assert.equal(results[0].game.deadline,initial.deadline);
+    const progress=(await getDoc(doc(a.db,`games/${id}/reviews/${a.uid}`))).data();
+    if(mode==='test')assert.equal(progress.reviews[0].correctIndex,0);else assert.deepEqual(progress.reviews,{});
+    if(b)await denied(getDoc(doc(b.db,`games/${id}/reviews/${a.uid}`)));
+    const first=await a.profile();assert.equal(first.multipleChoiceSkipped,1);assert.equal(first.answeredQuestions,0);assert.equal(first.correctAnswers,0);assert.equal(first.xp,0);assert.equal(first.gameplayActivity,undefined);
+    await denied(updateDoc(doc(a.db,'users',a.uid),{multipleChoiceSkipped:999}));
+    await denied(updateDoc(doc(a.db,'games',id),{mcSkipVersion:2}));
+    assert.equal((await getDoc(doc(a.db,'users_public',a.uid))).data().multipleChoiceSkipped,undefined);
+    await a.call('games',{...request,index:1},409);
+    await a.call('games',{...request,index:1,requestId:'second_mc_skip'});
+    if(b){
+     assert.deepEqual((await a.call('games',{action:'view',gameId:id})).progress.reviews,{});
+     for(let index=0;index<2;index++)await b.call('games',{action:'mc-skip',gameId:id,index,requestId:`guest_mc_skip_${index}`});
+    }
+    const view=await a.call('games',{action:'view',gameId:id}),after=await a.profile();
+    assert.equal(view.game.status,'finished');assert.equal(view.progress.reviews[0].correctIndex,0);assert.equal(view.progress.reviews[1].correctIndex,0);
+    assert.equal(after.multipleChoiceSkipped,2);assert.equal(after.gamesPlayed,0);assert.equal(after.ratedGames,0);assert.equal(after.xp,0);assert.equal(after.gameplayActivity,undefined);
+    for(const receipt of Object.values(view.game.receipts)){assert.equal(receipt.counted,false);assert.equal(receipt.rated,false);assert.equal(receipt.ratingChange,0);}
+    assert.equal((await a.call('games',request)).duplicate,true);assert.deepEqual(await a.profile(),after);
+    const replay=createReplayApi({store,now:()=>clock,verify:async token=>identities.get(token)});
+    const recording=await loadReplay(id,async body=>{const response=await replay(new Request('https://test.invalid/api/replay',{method:'POST',headers:{authorization:'Bearer '+a.token,'content-type':'application/json'},body:JSON.stringify(body)}));assert.equal(response.status,200);return response.json();});
+    const events=recording.events.filter(e=>e.type==='answer_skipped');assert.equal(events.length,2);assert(events.every(e=>e.playerId===a.uid));
+    const analysis=roundAnalysis(recording);assert.equal(analysis.overall.skipped,2);assert.equal(analysis.overall.attempted,0);assert.equal(analysis.overall.correct,0);
+   }}finally{clock=previousClock;}
+  });
+  await t.test('Concurrent MC skip and correct answer share one Firestore outcome, counter and award',async()=>{
+   const a=await actor(),id=await game(a,'test','easy',1),skip={action:'mc-skip',gameId:id,index:0,requestId:'racing_mc_skip'},grade={action:'answer',gameId:id,index:0,selectedOption:0,requestId:'racing_mc_answer'};
+   const results=await Promise.all([a.call('games',skip),a.call('games',grade)]);
+   assert.equal(results.filter(r=>r.duplicate).length,1);assert.deepEqual(results[0].answer,results[1].answer);
+   const saved=(await store.get(`gameSecrets/${id}`)).answers[a.uid][0],profile=await a.profile(),skipped=saved.finalization==='skipped';
+   assert.equal(profile.multipleChoiceSkipped??0,Number(skipped));assert.equal(profile.answeredQuestions,Number(!skipped));assert.equal(profile.correctAnswers,Number(!skipped));
+   assert.equal(profile.xp,skipped?0:10);assert.equal(profile.gameplayActivity?.practiceDays??0,Number(!skipped));
+   const manifest=await store.get(`replayManifests/${id}`),chunks=await Promise.all(Array.from({length:manifest.chunkCount},(_,i)=>store.get(`replayServer/${id}_${String(i).padStart(6,'0')}`)));
+   assert.equal(chunks.flatMap(c=>c.events).filter(e=>['answer_skipped','answer_accepted'].includes(e.type)).length,1);
+   assert.equal((await a.call('games',skipped?skip:grade)).duplicate,true);assert.deepEqual(await a.profile(),profile);
+  });
+  await t.test('Exhausted MC skip retries recover only the exact committed skip including a lost acknowledgement',async()=>{
+   for(const scenario of ['absent','exact peer','other request','graded winner','own acknowledgement lost']){
+    const a=await actor(),id=await game(a,'test','easy',1),request={action:'mc-skip',gameId:id,index:0,requestId:'recover_mc_skip'};
+    const response=await afterSixRetryableCommits(project,firestoreHost,async()=>{
+     if(scenario==='exact peer')await a.call('games',request);
+     if(scenario==='other request')await a.call('games',{...request,requestId:'different_mc_skip'});
+     if(scenario==='graded winner')await a.call('games',{action:'answer',gameId:id,index:0,selectedOption:0,requestId:request.requestId});
+    },db=>createGameApi({store:db,now:()=>clock,quota:async()=>true,verify:async token=>identities.get(token),select:async()=>{throw Error('Unexpected selection');}})('games',new Request('https://test.invalid/api/games',{method:'POST',headers:{authorization:'Bearer '+a.token,'content-type':'application/json'},body:JSON.stringify(request)})),{loseLastAcknowledgement:scenario==='own acknowledgement lost'});
+    const state=await store.get(`gameSecrets/${id}`),saved=state.answers?.[a.uid]?.[0],profile=await a.profile();
+    if(scenario==='absent'){
+     assert.equal(response.status,503);assert.equal(saved,undefined);assert.equal(profile.multipleChoiceSkipped,undefined);assert.equal(profile.xp,0);assert.equal(profile.gameplayActivity,undefined);continue;
+    }
+    if(scenario==='graded winner'){
+     assert.equal(response.status,503);assert.equal(saved.correct,true);assert.equal(profile.multipleChoiceSkipped,undefined);assert.equal(profile.answeredQuestions,1);assert.equal(profile.xp,10);continue;
+    }
+    assert.equal(saved.finalization,'skipped');assert.equal(profile.multipleChoiceSkipped,1);assert.equal(profile.answeredQuestions,0);assert.equal(profile.xp,0);assert.equal(profile.gameplayActivity,undefined);
+    if(scenario==='other request'){assert.equal(response.status,503);assert.equal(saved.requestId,'different_mc_skip');continue;}
+    assert.equal(response.status,200);const recovered=await response.json();assert.equal(recovered.duplicate,true);assert.deepEqual(recovered.answer,saved);assert.deepEqual(recovered.receipt,state.receipts[a.uid]);
+    assert.equal(recovered.game.status,'finished');assert.equal(recovered.receipt.counted,false);assert.equal(recovered.progress.reviews[0].correctIndex,0);
+    const before=await store.get(`replayManifests/${id}`);assert.equal((await a.call('games',request)).duplicate,true);assert.deepEqual(await store.get(`replayManifests/${id}`),before);assert.deepEqual(await a.profile(),profile);
+   }
   });
   await t.test('A retry of a multiple-choice answer recovers only the matching saved submission after contention', async () => {
     for (const scenario of ['exact', 'final', 'legacy request', 'absent', 'other option', 'other request']) {

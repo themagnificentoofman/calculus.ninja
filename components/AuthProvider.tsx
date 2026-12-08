@@ -28,6 +28,7 @@ export interface UserProfile {
   topicRatedGames?: Record<string, number>;
   answeredQuestions?: number;
   correctAnswers?: number;
+  multipleChoiceSkipped?: number;
   freeResponseStats?: {rounds?:number;finalized?:number;graded?:number;correct?:number;skipped?:number;revealed?:number;ungraded?:number};
   gameplayActivity?: GameplayActivity;
   createdAt: string;
@@ -196,7 +197,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   return (
     <AuthContext.Provider value={{ user, linkedProviders, profile, loading, login, logout, updateUserProfile, signupWithEmail, loginWithEmail, linkGoogleAccount }}>
-      {profileError && <div role="alert" className="border-b border-red-500/30 bg-red-950 px-4 py-3 text-center text-sm text-red-100">{profileError} <button onClick={() => setRetry(value => value + 1)} className="ml-3 min-h-11 rounded-lg px-3 font-bold underline">Retry</button></div>}
+      {profileError && <div role="alert" className="border-b border-red-500/30 bg-red-950 px-4 py-3 text-center text-sm text-red-100">{profileError} <button data-link-style="text" onClick={() => setRetry(value => value + 1)} className="ml-3 min-h-11 rounded-lg px-3 font-bold">Retry</button></div>}
       <StudyLearnerContext.Provider value={{uid:user?.uid??null,loading:loading&&!user}}>{children}</StudyLearnerContext.Provider>
     </AuthContext.Provider>
   );

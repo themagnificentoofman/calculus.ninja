@@ -147,7 +147,7 @@ export async function prerequisiteReturn(lessonId:string, sourceId?:string, path
  const position=await studyPathPosition(source.id,pathId);
  const query=new URLSearchParams();
  if(position)query.set('path',position.id);
- const filter=syllabusQuery(studySyllabusState(syllabus));
+ const filter=syllabusQuery(studySyllabusState(syllabus,result));
  if(filter)query.set('syllabus',filter);
  if(typeof result==='string' && /^[a-z0-9-]{1,180}$/.test(result))query.set('result',result);
  return {id:source.id,title:source.title,href:'/study/lessons/'+source.id+(query.size?'?'+query:'')+'#'+anchor};

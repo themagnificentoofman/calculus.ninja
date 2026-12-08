@@ -1,6 +1,9 @@
 'use client';
 import {practiceSignInReturn,readStudyPractice} from '@/lib/study/practice-link.mjs';
 import { FreeResponseRound } from '@/components/FreeResponseRound';
+import { QuestionSkipControl } from '@/components/QuestionSkipControl';
+import { roundAnswerActionsSupported } from '@/lib/game-progress';
+import { RoundAnswerSummary } from '@/components/RoundAnswerSummary';
 import {RoundQuestionConfig,type QuestionMix} from '@/components/RoundQuestionConfig';
 import {ROUND_TOPIC_OPTIONS,roundTopicLabel} from '@/lib/topic-labels.mjs';
 import { ProblemStatement } from '@/components/ProblemStatement';
@@ -12,7 +15,7 @@ import { ProblemReference } from '@/components/ProblemReference';
 import { MathDisplay } from '@/components/MathDisplay';
 import { ContentAttribution } from '@/components/ContentAttribution';
 import { SolutionSteps } from '@/components/SolutionSteps';
-import { ArrowRight, CheckCircle2, XCircle, RefreshCw, Home, Play, Calculator, Info } from 'lucide-react';
+import { ArrowRight, CheckCircle2, XCircle, RefreshCw, Home, Play, Calculator, Info, SkipForward } from 'lucide-react';
 import {PendingRoundStart,usePendingRoundStart} from '@/components/PendingRoundStart';
 import {CancelledRound} from '@/components/CancelledRound';
 import {auth} from '@/firebase';
@@ -82,10 +85,11 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
 
   async function loadRound(id:string){
     if(!user)return false;const uid=user.uid;
-    const round=await gameProgress.getGame(id);
+    let round=await gameProgress.getGame(id);
     if(round.mode!=='test'||!['active','finished','cancelled'].includes(round.status))throw Error('This round is unavailable in Test practice.');
     const saved=await capturedView(uid,id);
     if(auth.currentUser?.uid!==uid)return false;
+    round=gameProgress.reconcileGame(id,uid,round);
     const answers=round.answers?.[uid]||{},next=Object.keys(answers).length;
     const index=saved?.index!==null&&saved?.index!==undefined?Math.min(saved.index,next):Math.max(0,next-1);
     setGameId(id);setRoundGame(round);setQuestions(round.questions||[]);
@@ -105,23 +109,27 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
   };
 
   const handleOptionSelect = (index: number) => {
-    if (saving || showExplanation) return;
+    if (saving || showExplanation || !roundGame || !roundAnswerActionsSupported(roundGame)) return;
     if(gameId)observeReplay(gameId,'selection_changed',{questionIndex:currentIndex,selectedOption:index},user?.uid);
     setSelectedOption(index);
   };
 
-  const checkAnswer = async () => {
-    if (busy.current || selectedOption === null || showExplanation || !user || !gameId) return;
+  const checkAnswer = async (action: 'answer' | 'skip' = 'answer') => {
+    if (busy.current || showExplanation || !user || !gameId || roundGame?.status !== 'active' || !roundAnswerActionsSupported(roundGame) ||
+      (action === 'answer' && selectedOption === null) || (action === 'skip' && roundGame.mcSkipVersion !== 1)) return;
     busy.current = true; setSaving(true); setSaveError('');
     try {
-      const result = await gameProgress.submitAnswer(gameId, user.uid, currentIndex, selectedOption);
-      if (!result.answer) return;
-      setSelectedOption(result.answer.selectedOption);
-      setScore(result.game.scores[user.uid]);
-      setRoundGame(result.game);setQuestions(result.game.questions || []);
-      playSound(result.answer.correct ? 'correct' : 'incorrect');
-      if (result.answer.xp && !result.duplicate) {
-        setXpEarned(result.answer.xp); setTimeout(() => setXpEarned(null), 2000);
+      const result = action === 'skip' ? await gameProgress.skipMultipleChoice(gameId, user.uid, currentIndex)
+        : await gameProgress.submitAnswer(gameId, user.uid, currentIndex, selectedOption!);
+      if (auth.currentUser?.uid !== user.uid) return;
+      const game = gameProgress.reconcileGame(gameId, user.uid, result.game), answer = game.answers?.[user.uid]?.[currentIndex];
+      setScore(game.scores[user.uid]);
+      setRoundGame(game);setQuestions(game.questions || []);
+      if (!answer) { if (game.status === 'finished') setFinished(true); return; }
+      setSelectedOption(answer.selectedOption ?? null);
+      if (typeof answer.correct === 'boolean' && !result.duplicate) playSound(answer.correct ? 'correct' : 'incorrect');
+      if (answer.xp && !result.duplicate) {
+        setXpEarned(answer.xp); setTimeout(() => setXpEarned(null), 2000);
       }
       setShowExplanation(true);
     } catch (error) { setSaveError(answerSubmissionError(error)); }
@@ -144,7 +152,7 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
   if (!user) {
     return (
       <div className="min-h-screen flex items-center justify-center">
-        <a className="inline-block rounded-xl border border-zinc-700 px-4 py-3 text-emerald-300 underline"
+        <a data-link-style="control" className="inline-block rounded-xl border border-zinc-700 px-4 py-3 text-emerald-300 underline"
           href={'/auth?next=' + encodeURIComponent(practiceSignInReturn(window.location.search))}>Sign in to play</a>
       </div>
     );
@@ -162,9 +170,6 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
   if(roundGame?.status==='cancelled')return <CancelledRound onSettings={changeSettings} error={roundStart.error}/>;
 
   if (finished) {
-    const summary=roundGame?.freeResponseSummary;
-    const mcAnswers=Object.values(roundGame?.answers?.[user.uid]||{}).filter(a=>a.responseFormat!=='free-response');
-    const mcTotal=questions.filter(q=>q.responseFormat!=='free-response').length;
     return (
       <div className="min-h-screen flex flex-col items-center justify-center p-4">
         <div
@@ -172,7 +177,7 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
         >
           <Calculator className="w-20 h-20 text-blue-500 mx-auto mb-6" />
           <h2 className="text-3xl font-bold mb-2">Test Complete!</h2>
-          {['free-response','mixed'].includes(roundGame?.responseFormat||'')?<div className="mb-8 text-zinc-300"><>{mcTotal>0&&<p className="mb-4">Multiple choice: {mcAnswers.filter(a=>a.correct).length} correct out of {mcTotal}.</p>}<p className="font-medium text-white">Free response</p></><p className="mb-4">{summary?.graded?`${summary.correct} correct out of ${summary.graded} graded answers (${Math.round(100*summary.correct/summary.graded)}%).`:'No graded answers in this round.'}</p>{summary&&<dl className="grid grid-cols-2 gap-3 text-sm"><div><dt className="text-zinc-400">Finalized</dt><dd>{summary.finalized} / {summary.total}</dd></div><div><dt className="text-zinc-400">Ungraded submissions</dt><dd>{summary.ungradedSubmissions}</dd></div><div><dt className="text-zinc-400">Skipped</dt><dd>{summary.skipped}</dd></div><div><dt className="text-zinc-400">Revealed</dt><dd>{summary.revealed}</dd></div></dl>}<p className="mt-4 text-xs text-zinc-400">Skipped, revealed and ungraded submissions do not count as incorrect. Free-response accuracy is recorded separately from multiple-choice accuracy. Test practice does not change competitive ratings.</p></div>:<p className="text-zinc-400 mb-8">You scored <span className="font-bold font-mono text-xl" style={{ color: playerColor }}>{score}</span> out of {questions.length}</p>}
+          <div className="mb-8">{roundGame && <RoundAnswerSummary game={roundGame} uid={user.uid} />}<p className="mt-4 text-xs text-zinc-400">Only graded answers count toward accuracy. Test practice does not change competitive ratings.</p></div>
           
           <ReplayCaptureStatus status={captureStatus} /><GameResultStatus gameId={gameId} /><GameSaveError error={generationError||roundStart.error} /><PendingRoundStart state={roundStart}/>
           <div className="flex flex-col gap-4">
@@ -189,7 +194,7 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
             >
               Change Settings
             </button>
-            <a href="/" className="w-full py-3 bg-zinc-800 hover:bg-zinc-700 rounded-xl font-bold transition-colors block">
+            <a data-link-style="control" href="/" className="w-full py-3 bg-zinc-800 hover:bg-zinc-700 rounded-xl font-bold transition-colors block">
               Back to Dashboard
             </a>
           </div>
@@ -200,8 +205,11 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
 
   if (questions.length > 0) {
     const q = questions[currentIndex];
-    if(q.responseFormat==='free-response')return <FreeResponseRound key={`${gameId}:${currentIndex}`} game={roundGame!} id={gameId!} uid={user.uid} index={currentIndex} onResult={(g,finalized)=>{setRoundGame(g);if(g.questionMix)setQuestionMix(g.questionMix);setCategory(g.category||'all');setDifficulty(g.difficulty||'medium');setQuestions(g.questions||[]);setScore(g.scores[user.uid]||0);setShowExplanation(finalized);}} onNext={()=>{if(gameId)observeReplay(gameId,'next',{questionIndex:currentIndex},user?.uid);setCurrentIndex(currentIndex+1);setSelectedOption(null);setShowExplanation(false);}} onFinish={()=>setFinished(true)}/>;
-    const isCorrect = selectedOption === q.correctIndex;
+    if(q.responseFormat==='free-response')return <FreeResponseRound key={`${gameId}:${currentIndex}`} game={roundGame!} id={gameId!} uid={user.uid} index={currentIndex} onPendingChange={setSaving} onResult={(g,finalized)=>{setRoundGame(g);if(g.questionMix)setQuestionMix(g.questionMix);setCategory(g.category||'all');setDifficulty(g.difficulty||'medium');setQuestions(g.questions||[]);setScore(g.scores[user.uid]||0);setShowExplanation(finalized);}} onNext={()=>{if(gameId)observeReplay(gameId,'next',{questionIndex:currentIndex},user?.uid);setCurrentIndex(currentIndex+1);setSelectedOption(null);setShowExplanation(false);}} onFinish={()=>setFinished(true)}/>;
+    const savedAnswer = roundGame?.answers?.[user.uid]?.[currentIndex];
+    const isSkipped = savedAnswer?.finalization === 'skipped';
+    const isCorrect = savedAnswer?.correct === true;
+    const isIncorrect = savedAnswer?.correct === false;
 
     return (
       <div className="min-h-screen max-w-4xl mx-auto px-4 py-12 relative overflow-x-clip">
@@ -257,7 +265,7 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
                 } else {
                   if (i === q.correctIndex) {
                     btnClass += "bg-emerald-500/20 border-emerald-500 text-emerald-400";
-                  } else if (i === selectedOption) {
+                  } else if (i === selectedOption && isIncorrect) {
                     btnClass += "bg-red-500/20 border-red-500 text-red-400";
                   } else {
                     btnClass += "bg-zinc-950 border-zinc-800 opacity-50";
@@ -267,7 +275,7 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
                 return (
                   <button
                     key={i}
-                    disabled={showExplanation}
+                    disabled={saving || showExplanation || !roundGame || !roundAnswerActionsSupported(roundGame)}
                     onClick={() => handleOptionSelect(i)}
                     className={btnClass}
                   >
@@ -287,30 +295,33 @@ function TestPractice({study}:{study:ReturnType<typeof readStudyPractice>}) {
                 className="mt-8 flex justify-center"
               >
                 <button
-                  onClick={checkAnswer}
-                  className="px-8 py-4 bg-blue-500 hover:bg-blue-600 text-white rounded-2xl font-bold text-lg transition-colors flex items-center gap-2"
+                  onClick={() => void checkAnswer()}
+                  disabled={saving || roundGame?.status !== 'active' || !roundGame || !roundAnswerActionsSupported(roundGame)}
+                  className="px-8 py-4 bg-blue-500 hover:bg-blue-600 text-white rounded-2xl font-bold text-lg transition-colors flex items-center gap-2 disabled:opacity-50"
                 >
                   Confirm Answer <CheckCircle2 className="w-5 h-5" />
                 </button>
               </div>
             )}
+            {!showExplanation && <div className="mt-4 flex justify-center"><QuestionSkipControl game={roundGame!} responseFormat="multiple-choice" pending={saving} disabled={roundGame?.status !== 'active'} onSkip={() => void checkAnswer('skip')} /></div>}
           </div>
         
 
         {showExplanation && (
           <div
-            className={`p-4 sm:p-6 rounded-2xl border mb-8 ${isCorrect ? 'bg-emerald-500/10 border-emerald-500/30' : 'bg-red-500/10 border-red-500/30'}`}
+            className={`p-4 sm:p-6 rounded-2xl border mb-8 ${isCorrect ? 'bg-emerald-500/10 border-emerald-500/30' : isIncorrect ? 'bg-red-500/10 border-red-500/30' : 'bg-amber-500/5 border-amber-500/30'}`}
           >
             <div className="flex items-center gap-3 mb-4">
-              {isCorrect ? (
+              {isSkipped ? <SkipForward className="w-6 h-6 text-amber-400" /> : isCorrect ? (
                 <CheckCircle2 className="w-6 h-6 text-emerald-500" />
-              ) : (
+              ) : isIncorrect ? (
                 <XCircle className="w-6 h-6 text-red-500" />
-              )}
-              <h3 className={`text-xl font-bold ${isCorrect ? 'text-emerald-500' : 'text-red-500'}`}>
-                {isCorrect ? 'Correct!' : 'Incorrect.'}
+              ) : null}
+              <h3 className={`text-xl font-bold ${isCorrect ? 'text-emerald-500' : isIncorrect ? 'text-red-500' : 'text-amber-300'}`}>
+                {isSkipped ? 'Skipped' : isCorrect ? 'Correct!' : isIncorrect ? 'Incorrect.' : 'Saved'}
               </h3>
             </div>
+            {isSkipped && <p className="mb-4 text-sm text-zinc-300">Skipped without an incorrect-answer penalty or answer XP.</p>}
             
             <div className="prose prose-invert max-w-none">
               <ProblemReference problemId={q.problemId} problemRevision={q.problemRevision} />

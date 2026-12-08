@@ -77,6 +77,7 @@ for (const mode of ['pvp','multiplayer']) {
     if(mode==='multiplayer') f.ok(await f.join());
     const issue=mode==='pvp'?f.join:f.start;
     const before=f.read('gameSecrets/'+f.id()), held=players.map(p=>f.read('bankRecent/'+p));
+    assert.equal(before.mcSkipVersion,1);assert.equal(before.replayVersion,2);
     assert.equal(before.competitiveRoom.version,3);
     assert.throws(()=>f.sql.exec('UPDATE round_authorization_control SET writing=1,writer_id=zeroblob(32)'),/Close creation/);
     await f.transition('disable'); assert.equal((await issue()).status,409);
@@ -95,12 +96,28 @@ for (const mode of ['pvp','multiplayer']) {
     assert.equal((await issue()).status,503);
     const issued=f.read('gameSecrets/'+f.id()),history=players.map(p=>f.read('bankRecent/'+p));
     assert.equal(issued.status,'active');
+    assert.equal(issued.mcSkipVersion,1);assert.equal(f.read('replayManifests/'+f.id()).settings.mcSkipVersion,1);
     await f.transition('disable'); f.ok(await issue());
     assert.deepEqual(f.read('gameSecrets/'+f.id()),issued);
     assert.deepEqual(players.map(p=>f.read('bankRecent/'+p)),history);
     f.ok(await f.select());assert.equal(f.draws(),1);
   });
 }
+for(const mode of ['pvp','multiplayer'])test(mode+' cannot strip or substitute the saved MC skip contract at creation or admission',async t=>{
+ const f=await fixture(t,mode);await f.transition('install-disabled');await f.transition('enable');f.ok(await f.select());
+ const path='questionSets/'+f.id(),set=f.read(path);assert.equal(set.mcSkipVersion,1);
+ for(const version of [undefined,2]){
+  const changed=structuredClone(set);if(version===undefined)delete changed.mcSkipVersion;else changed.mcSkipVersion=version;
+  f.documents.set(path,changed);assert.equal((await f.create()).status,409);assert.equal(f.read('gameSecrets/'+f.id()),null);
+ }
+ f.documents.set(path,set);f.ok(await f.create());
+ const gamePath='gameSecrets/'+f.id(),game=f.read(gamePath),holds=players.map(uid=>f.read('bankRecent/'+uid));
+ const changed=structuredClone(game);delete changed.mcSkipVersion;f.documents.set(gamePath,changed);
+ assert.equal((await f.join()).status,409);assert.deepEqual(players.map(uid=>f.read('bankRecent/'+uid)),holds);
+ f.documents.set(gamePath,game);f.ok(await f.join());
+ if(mode==='multiplayer')f.ok(await f.start());
+ assert.equal(f.read(gamePath).mcSkipVersion,1);assert.equal(f.read(gamePath).status,'active');
+});
 test('a retired private set, a substituted window and a missing enable receipt fail closed',async t=>{
   const f=await fixture(t,'pvp');await f.transition('install-disabled');await f.transition('enable');f.ok(await f.select());
   const path='questionSets/'+f.id(),record=f.read(path);

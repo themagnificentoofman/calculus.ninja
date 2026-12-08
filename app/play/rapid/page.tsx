@@ -2,6 +2,7 @@
 import { ContentAttribution } from '@/components/ContentAttribution';
 import type { GameQuestion, GameSession } from '@/lib/game-progress';
 import { FreeResponseQuestionPanel } from '@/components/FreeResponseRound';
+import { QuestionSkipControl } from '@/components/QuestionSkipControl';
 import { RoundQuestionConfig, type QuestionMix } from '@/components/RoundQuestionConfig';
 import { LastAnswerReview, recordedAnswerReview } from '@/components/LastAnswerReview';
 import { ROUND_TOPIC_OPTIONS } from '@/lib/topic-labels.mjs';
@@ -20,7 +21,8 @@ import {CancelledRound} from '@/components/CancelledRound';
 import { playSound } from '@/lib/sounds';
 import { apiRequest, gameProgress } from '@/lib/game-session';
 import {answerSubmissionError} from '@/lib/api-request.mjs';
-import { nextUnanswered } from '@/lib/game-progress';
+import { nextUnanswered, roundAnswerActionsSupported } from '@/lib/game-progress';
+import { rapidQuestionAdvance } from '@/lib/game-snapshots';
 import { GameResultStatus, GameSaveError } from '@/components/GameResultStatus';
 import { auth, db } from '@/firebase';
 import { doc, onSnapshot } from 'firebase/firestore';
@@ -143,25 +145,38 @@ function RapidPractice() {
     return () => clearInterval(interval);
   }, [gameId, finished, finishGame,roundGame?.status]);
 
+  useEffect(() => {
+    const next = rapidQuestionAdvance(roundGame, user?.uid, currentIndex, saving);
+    if (next === null || !gameId || !user) return;
+    observeReplay(gameId, 'automatic_advance', {questionIndex: currentIndex}, user.uid);
+    setCurrentIndex(next);
+    setSelectedOption(null);
+  }, [roundGame, user?.uid, gameId, currentIndex, saving]);
+
   const handleOptionSelect = (index: number) => {
-    if (!saving && !finished && countdown === null) {if(gameId)observeReplay(gameId,'selection_changed',{questionIndex:currentIndex,selectedOption:index},user?.uid);setSelectedOption(index);}
+    if (!saving && !finished && countdown === null && roundGame && roundAnswerActionsSupported(roundGame)) {if(gameId)observeReplay(gameId,'selection_changed',{questionIndex:currentIndex,selectedOption:index},user?.uid);setSelectedOption(index);}
   };
 
-  const checkAnswer = async () => {
-    if (busy.current || finishedRef.current || countdown !== null || selectedOption === null || !user || !gameId) return;
+  const checkAnswer = async (action: 'answer' | 'skip' = 'answer') => {
+    if (busy.current || finishedRef.current || countdown !== null || !user || !gameId || roundGame?.status !== 'active' || !roundAnswerActionsSupported(roundGame) ||
+      (action === 'answer' && selectedOption === null) || (action === 'skip' && roundGame.mcSkipVersion !== 1)) return;
     busy.current = true; setSaving(true); setSaveError('');
     try {
-      const result = await gameProgress.submitAnswer(gameId, user.uid, currentIndex, selectedOption);
-      if (!result.answer) { setFinished(true); finishedRef.current = true; return; }
-      playSound(result.answer.correct ? 'correct' : 'incorrect');
-      if (result.answer.xp && !result.duplicate) {
-        setXpEarned(result.answer.xp); setTimeout(() => setXpEarned(null), 2000);
+      const result = action === 'skip' ? await gameProgress.skipMultipleChoice(gameId, user.uid, currentIndex)
+        : await gameProgress.submitAnswer(gameId, user.uid, currentIndex, selectedOption!);
+      if (auth.currentUser?.uid !== user.uid) return;
+      const game = gameProgress.reconcileGame(gameId, user.uid, result.game), answer = game.answers?.[user.uid]?.[currentIndex];
+      setRoundGame(game);setQuestions(game.questions || []);deadlineRef.current = game.deadline || 0;
+      setScore(game.scores[user.uid]);
+      if (!answer) { if (game.status === 'finished') { setFinished(true); finishedRef.current = true; } return; }
+      if (typeof answer.correct === 'boolean' && !result.duplicate) playSound(answer.correct ? 'correct' : 'incorrect');
+      if (answer.xp && !result.duplicate) {
+        setXpEarned(answer.xp); setTimeout(() => setXpEarned(null), 2000);
       }
-      setRoundGame(result.game);deadlineRef.current = result.game.deadline || 0;
       observeReplay(gameId,'automatic_advance',{questionIndex:currentIndex},user?.uid);
-      setScore(result.game.scores[user.uid]); setSelectedOption(null);
-      if (result.game.status === 'finished') { setFinished(true); finishedRef.current = true; }
-      else setCurrentIndex(nextUnanswered(result.game, user.uid));
+      setSelectedOption(null);
+      if (game.status === 'finished') { setFinished(true); finishedRef.current = true; }
+      else setCurrentIndex(nextUnanswered(game, user.uid));
     } catch (error) { setSaveError(answerSubmissionError(error)); }
     finally { busy.current = false; setSaving(false); }
   };
@@ -217,7 +232,7 @@ function RapidPractice() {
         >
           <Zap className="w-20 h-20 text-yellow-500 mx-auto mb-6" />
           <h2 className="text-3xl font-bold mb-2">Rapid Complete!</h2>
-          <p className="text-zinc-400 mb-8">You solved <span className="font-bold font-mono text-xl" style={{ color: playerColor }}>{score}</span> {score === 1 ? 'problem' : 'problems'}. This round allowed {timeLimit} seconds; wrong answers deducted 5 seconds.{['free-response','mixed'].includes(roundGame?.responseFormat || '') && ' Skipped and ungraded free responses did not deduct time.'}</p>
+          <p className="text-zinc-400 mb-8">You solved <span className="font-bold font-mono text-xl" style={{ color: playerColor }}>{score}</span> {score === 1 ? 'problem' : 'problems'}. This round allowed {timeLimit} seconds; wrong answers deducted 5 seconds.{(roundGame?.mcSkipVersion === 1 || ['free-response','mixed'].includes(roundGame?.responseFormat || '')) && ' Skips and ungraded answers did not deduct time.'}</p>
           
           <ReplayCaptureStatus status={captureStatus} /><GameResultStatus gameId={gameId} /><GameSaveError error={generationError||roundStart.error} /><PendingRoundStart state={roundStart}/>
           {roundGame && <LastAnswerReview answer={recordedAnswerReview(roundGame,user.uid,lastIndex)} />}
@@ -238,7 +253,7 @@ function RapidPractice() {
             >
               Change Settings
             </button>
-            <a href="/" className="w-full py-3 bg-zinc-800 hover:bg-zinc-700 rounded-xl font-bold transition-colors block">
+            <a data-link-style="control" href="/" className="w-full py-3 bg-zinc-800 hover:bg-zinc-700 rounded-xl font-bold transition-colors block">
               Back to Dashboard
             </a>
           </div>
@@ -333,6 +348,7 @@ function RapidPractice() {
                 return (
                   <button
                     key={i}
+                    disabled={saving || countdown !== null || timeLeft === 0 || !roundGame || !roundAnswerActionsSupported(roundGame)}
                     onClick={() => handleOptionSelect(i)}
                     className={btnClass}
                   >
@@ -352,13 +368,15 @@ function RapidPractice() {
                 className="mt-8 flex justify-center"
               >
                 <button
-                  onClick={checkAnswer}
-                  className="px-8 py-4 bg-yellow-500 hover:bg-yellow-600 text-white rounded-2xl font-bold text-lg transition-colors flex items-center gap-2"
+                  onClick={() => void checkAnswer()}
+                  disabled={saving || countdown !== null || timeLeft === 0 || !roundGame || !roundAnswerActionsSupported(roundGame)}
+                  className="px-8 py-4 bg-yellow-500 hover:bg-yellow-600 text-white rounded-2xl font-bold text-lg transition-colors flex items-center gap-2 disabled:opacity-50"
                 >
                   Confirm Answer <Zap className="w-5 h-5" />
                 </button>
               </div>
             )}
+            <div className="mt-4 flex justify-center"><QuestionSkipControl game={roundGame!} responseFormat="multiple-choice" pending={saving} disabled={countdown !== null || timeLeft === 0 || roundGame?.status !== 'active'} onSkip={() => void checkAnswer('skip')} /></div>
           </div>}
       </div>
     );

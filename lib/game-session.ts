@@ -56,6 +56,13 @@ export const gameProgress = {
     try{const result=await command('answer',id,{index,selectedOption,requestId},uid);observeReplay(id,'answer_response',{questionIndex:index,requestId,serverEventId:result.answer?.serverEventId},uid);return result;}
     catch(error){observeReplay(id,'submission_rejected',{questionIndex:index,requestId,reason:'transport-uncertain'},uid);throw error;}
   },
+  async skipMultipleChoice(id:string,uid:string,index:number){
+    const key=`mc-skip-request:${uid}:${id}:${index}`;let requestId:string=crypto.randomUUID();
+    try{requestId=localStorage.getItem(key)||requestId;localStorage.setItem(key,requestId);}catch{}
+    observeReplay(id,'submission_started',{questionIndex:index,requestId},uid);
+    try{const result=await command('mc-skip',id,{index,requestId},uid);observeReplay(id,'answer_response',{questionIndex:index,requestId,serverEventId:result.answer?.serverEventId},uid);return result;}
+    catch(error){observeReplay(id,'submission_rejected',{questionIndex:index,requestId,reason:'transport-uncertain'},uid);throw error;}
+  },
   async submitFreeResponse(id:string,uid:string,index:number,action:'fr-submit'|'fr-skip'|'fr-reveal',source:string){
     const body={index,...(action==='fr-submit'?{source}:{})},key=`fr-request:${uid}:${id}:${index}`,identity=JSON.stringify({action,...body});let requestId=crypto.randomUUID();
     try{const saved=JSON.parse(localStorage.getItem(key)||'null');if(saved?.identity===identity&&typeof saved.requestId==='string')requestId=saved.requestId;localStorage.setItem(key,JSON.stringify({identity,requestId}));}catch{}

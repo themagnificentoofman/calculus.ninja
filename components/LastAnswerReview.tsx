@@ -1,4 +1,5 @@
 import type { FreeResponseAnswer, FreeResponseQuestion, GameSession } from '@/lib/game-progress';
+import { isSkippedMultipleChoiceAnswer } from '@/lib/game-progress';
 import { displayVerdict } from '@/lib/math-answer/feedback.mjs';
 import { ProblemStatement } from './ProblemStatement';
 import { ContentAttribution } from './ContentAttribution';
@@ -20,7 +21,7 @@ interface ReviewedChoice {
 }
 
 export type AnsweredQuestion =
-  | { question: ReviewedChoice; selectedOption: number; correct?: boolean; answer?: never }
+  | { question: ReviewedChoice; selectedOption?: number; correct?: boolean; skipped?: boolean; answer?: never }
   | { question: FreeResponseQuestion; answer: FreeResponseAnswer; selectedOption?: never };
 
 /** Use the latest server view so a finished match can include its released review. */
@@ -31,7 +32,7 @@ export function recordedAnswerReview(game: GameSession, uid: string, index: numb
   if (question.responseFormat === 'free-response') {
     return answer.responseFormat === 'free-response' ? { question, answer } : null;
   }
-  return answer.responseFormat !== 'free-response' ? { question, selectedOption: answer.selectedOption, correct: answer.correct } : null;
+  return answer.responseFormat !== 'free-response' ? { question, selectedOption: answer.selectedOption, correct: answer.correct, skipped: isSkippedMultipleChoiceAnswer(answer) } : null;
 }
 
 export function LastAnswerReview({ answer }: { answer: AnsweredQuestion | null }) {
@@ -46,7 +47,7 @@ export function LastAnswerReview({ answer }: { answer: AnsweredQuestion | null }
         <ProblemReference problemId={question.problemId} problemRevision={question.problemRevision} />
         <div><h3 className="text-sm font-semibold text-zinc-400">Question</h3><ProblemStatement math={question.latexProblem} legacy={question.legacy} /><QuestionAssumptions assumptions={question.assumptions} /></div>
         <div>
-          <h3 className={saved.correct === true ? 'text-emerald-400' : saved.correct === false ? 'text-red-400' : 'text-zinc-300'}>Your answer · {verdict.label}</h3>
+          <h3 className={saved.finalization === 'skipped' ? 'text-amber-300' : saved.correct === true ? 'text-emerald-400' : saved.correct === false ? 'text-red-400' : 'text-zinc-300'}>Your answer · {verdict.label}</h3>
           {(saved.interpretation || saved.source) && <MathDisplay math={saved.interpretation || saved.source} block />}
           <p className="mt-2 text-sm text-zinc-400">{verdict.feedback}</p>
         </div>
@@ -56,16 +57,16 @@ export function LastAnswerReview({ answer }: { answer: AnsweredQuestion | null }
     </details>;
   }
 
-  const { question, selectedOption } = answer;
+  const { question, selectedOption, skipped } = answer;
   const reviewReady = Number.isInteger(question.correctIndex) && question.correctIndex >= 0 && question.correctIndex < question.options.length;
-  const correct = answer.correct ?? (reviewReady ? selectedOption === question.correctIndex : undefined);
+  const correct = skipped ? undefined : answer.correct ?? (reviewReady && selectedOption !== undefined ? selectedOption === question.correctIndex : undefined);
   return <details className="min-w-0 mb-8 rounded-xl border border-zinc-800 bg-zinc-950 p-4 text-left">
     <summary className="cursor-pointer font-bold text-white">Review last answer</summary>
     <div className="min-w-0 mt-4 space-y-4">
       <ProblemReference problemId={question.problemId} problemRevision={question.problemRevision} />
       <div><h3 className="text-sm font-semibold text-zinc-400">Question</h3><ProblemStatement math={question.latexProblem} legacy={question.legacy} /></div>
-      <div><h3 className={correct === true ? 'text-emerald-400' : correct === false ? 'text-red-400' : 'text-zinc-300'}>Your answer · {correct === true ? 'Correct' : correct === false ? 'Incorrect' : 'Saved'}</h3><MathDisplay math={question.options[selectedOption]} block /></div>
-      {correct === false && reviewReady && <div><h3 className="text-sm font-semibold text-emerald-400">Correct answer</h3><MathDisplay math={question.options[question.correctIndex]} block /></div>}
+      <div><h3 className={skipped ? 'text-amber-300' : correct === true ? 'text-emerald-400' : correct === false ? 'text-red-400' : 'text-zinc-300'}>Your answer · {skipped ? 'Skipped' : correct === true ? 'Correct' : correct === false ? 'Incorrect' : 'Saved'}</h3>{selectedOption !== undefined && <MathDisplay math={question.options[selectedOption]} block />}{skipped && <p className="mt-2 text-sm text-zinc-400">Skipped without an incorrect-answer penalty or answer XP.</p>}</div>
+      {(skipped || correct === false) && reviewReady && <div><h3 className="text-sm font-semibold text-emerald-400">Correct answer</h3><MathDisplay math={question.options[question.correctIndex]} block /></div>}
       <div className="min-w-0 space-y-4 text-zinc-400"><h3 className="text-sm font-semibold">Explanation</h3><SolutionSteps steps={question.explanation} /><ContentAttribution credit={question.contentAttribution} /></div>
     </div>
   </details>;

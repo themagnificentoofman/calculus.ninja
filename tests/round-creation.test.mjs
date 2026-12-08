@@ -30,8 +30,10 @@ async function setup(){
 test('private workflow connects real selection, D1 receipt and atomic game activation with opaque preparation',async()=>{
  const f=await setup();try{
   const prepared=await f.service.prepare('alice','new_action',request);assert.deepEqual(Object.keys(prepared).sort(),['questionCount','questionSetId','status']);assert.equal(prepared.status,'PREPARED');
+  assert.equal(f.docs.get('questionSets/'+prepared.questionSetId).mcSkipVersion,1);
   const before=f.counts();f.policyAvailable(false);assert.deepEqual(await f.service.prepare('alice','new_action',request),prepared);assert.deepEqual(f.counts(),before);f.policyAvailable(true);
   const active=await f.service.activate('alice','new_action',request);assert.equal(active.game.status,'active');assert.equal(active.game.questions[0].correctIndex,undefined);assert.equal(f.sql.prepare('SELECT count(*) n FROM round_authorizations').get().n,1);
+  assert.equal(active.game.mcSkipVersion,1);assert.equal(active.game.replayVersion,2);assert.equal(f.docs.get('roundActivations/'+active.id).mcSkipVersion,1);
   assert.equal(f.counts().quotaCalls,2);const counts=f.counts();f.policyAvailable(false);assert.deepEqual(await f.service.activate('alice','new_action',request),active);assert.deepEqual(f.counts(),counts);
   const game=f.docs.get('gameSecrets/'+prepared.questionSetId);await f.games.act('alice',prepared.questionSetId,'answer',{index:0,selectedOption:game.questions[0].correctIndex,requestId:'valid_answer'});
   const historical=structuredClone([...f.docs]);f.advance(31*60000);f.docs.set(ROUND_CREATION_CONTROL,{enabled:false,version:4});
@@ -47,6 +49,18 @@ test('lost D1 and Firestore responses recover the first decision and game withou
   f.policyAvailable(false);f.loseStore();const firstRecovered=await f.service.activate('alice','lost_action',request);assert.equal(firstRecovered.game.status,'active');
   const before=f.counts(),saved=structuredClone(f.docs.get('gameSecrets/'+prepared.questionSetId));f.advance(1000);
   const recovered=await f.service.activate('alice','lost_action',request);assert.equal(recovered.game.startTime,saved.startTime);assert.equal(f.counts().quotaCalls,quota);assert.deepEqual(f.counts(),before);
+  assert.equal(f.sql.prepare('SELECT count(*) n FROM round_authorizations').get().n,1);
+ }finally{f.close();}
+});
+test('a newly authorized MC round keeps its skip contract through the D1 decision and atomic finalization',async()=>{
+ const f=await setup();try{
+  const prepared=await f.service.prepare('alice','authorized_skip',request);
+  const active=await f.service.activate('alice','authorized_skip',request);
+  assert.equal(active.game.mcSkipVersion,1);assert.equal(active.game.replayVersion,2);
+  const result=await f.games.act('alice',prepared.questionSetId,'mc-skip',{index:0,requestId:'authorized_mc_skip'});
+  assert.equal(result.answer.finalization,'skipped');assert.equal(result.game.status,'finished');assert.equal(result.receipt.counted,false);
+  const profile=f.docs.get('users/alice');assert.equal(profile.multipleChoiceSkipped,1);assert.equal(profile.answeredQuestions,0);assert.equal(profile.xp,0);assert.equal(profile.gameplayActivity,undefined);
+  assert.equal(f.docs.get('roundActivations/'+active.id).mcSkipVersion,1);
   assert.equal(f.sql.prepare('SELECT count(*) n FROM round_authorizations').get().n,1);
  }finally{f.close();}
 });

@@ -24,7 +24,7 @@ export default function HelpPage() {
               <h2 className="text-lg font-semibold">Have a question or feedback?</h2>
               <p className="mt-1 text-sm leading-relaxed text-zinc-400">Report a bug, flag a balance issue, or get in touch.</p>
             </div>
-            <a href="/contact" className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-300"><Mail className="h-4 w-4" aria-hidden="true" />Contact Us<ArrowRight className="h-4 w-4" aria-hidden="true" /></a>
+            <a href="/contact" data-link-style="control" className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-300"><Mail className="h-4 w-4" aria-hidden="true" />Contact Us<ArrowRight className="h-4 w-4" aria-hidden="true" /></a>
           </section>
 
           {/* Rules */}
@@ -40,9 +40,10 @@ export default function HelpPage() {
               <li><strong>Time limits:</strong> Rapid uses the time limit you choose, and each incorrect answer removes 5 seconds. In PvP and Multiplayer, you race against others.</li>
               <li><strong>Scoring:</strong> Correct answers increase your score and earn XP. Rating changes only after competitive matches. Incorrect answers may result in penalties depending on the game mode.</li>
               <li><strong>Question types:</strong> Test, Rapid, PvP and Multiplayer let you choose multiple-choice and free-response counts and their order. Everyone in a competitive match receives the same questions in the same order.</li>
-              <li><strong>Free response:</strong> An answer the checker cannot grade stays editable and earns no points or penalty. You can skip without an incorrect-answer penalty. In Test, a finalized answer opens its review. In Rapid, PvP and Multiplayer rounds containing free-response questions, reference answers and worked solutions open after the entire round ends.</li>
+              <li><strong>Free response:</strong> An answer the checker cannot grade stays editable and earns no points or penalty. You can edit it and retry, or skip the question.</li>
+              <li><strong>Skipping and review:</strong> You can skip either question type without an incorrect grade, answer XP or wrong-answer penalty. Skipping ends your attempt for that question. In Test, Skip and review opens the worked solution. In Rapid, PvP and Multiplayer, Skip and review later advances without opening the solution; answers and worked solutions open after the entire round ends. Previously started rounds keep their original skip availability and review timing.</li>
               <li><strong>Mixed Topics:</strong> Questions can come from any eligible topic. A round does not necessarily include every topic.</li>
-              <li><strong>Match results:</strong> Players who participate rank ahead of those who submit no answers. Players who participate and tie on score share a place. PvP ends when both players finish. A target-score match also ends when a player reaches the target. Timed games use a shared deadline. Other competitive games have a 30-minute limit.</li>
+              <li><strong>Match results:</strong> Players who submit graded answers rank ahead of those who skip every question or submit no graded answers. Players who participate and tie on score share a place. PvP ends when both players finish. A target-score match also ends when a player reaches the target. Timed games use a shared deadline. Other competitive games have a 30-minute limit.</li>
               <li><strong>Respect others:</strong> Maintain a positive environment in multiplayer modes.</li>
             </ul>
           </section>
@@ -147,7 +148,8 @@ export default function HelpPage() {
           <section className="bg-zinc-900/40 border border-zinc-800/50 rounded-3xl p-5 sm:p-8">
             <h2 className="text-xl sm:text-2xl font-bold mb-4">Game progress</h2>
             <div className="space-y-4 text-zinc-300 leading-relaxed">
-              <p>The home page has separate rings for your recorded multiple-choice and free-response answers. Each shows correct and incorrect graded answers. Ungraded submissions, skips and reveals are excluded from accuracy. These totals count answers, so answering a problem again can contribute another result.</p>
+              <p>The home page has separate rings for multiple-choice and free-response results. Each shows Correct, Incorrect and Skipped. The ring total includes graded answers and skips; graded accuracy uses only correct and incorrect answers. An ungraded submission remains outside the ring until you answer or skip that question. These totals count recorded outcomes, so practicing a problem again can contribute another result.</p>
+              <p>Earlier free-response outcomes recorded as Revealed appear in the overview's Skipped segment. Their original labels, answers and history remain unchanged.</p>
               <p>Practice days, current streak and best streak count days when you submit an accepted gameplay answer, whether correct or incorrect. A saved free-response attempt that the checker cannot grade also counts, unless the input is empty or invalid. Skips, reveals, rejected answers and retries of an already saved submission do not add practice activity.</p>
               <p>Days run from midnight to midnight UTC. Your current streak stays active through the day after your most recent practice day. Day tracking begins with your first new qualifying answer after this feature becomes available; earlier days are not reconstructed. Study Guide visits and marks, signing in, opening a round and watching a replay do not affect these statistics.</p>
             </div>

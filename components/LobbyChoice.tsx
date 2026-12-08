@@ -24,7 +24,7 @@ export function LobbyChoice({ mode, error, onPrivate, onJoin }: { mode: 'pvp' | 
       <button onClick={onPrivate} className="rounded-2xl border border-zinc-700 bg-zinc-900 p-6 text-left hover:border-emerald-500 focus-visible:outline-2 focus-visible:outline-emerald-400">
         <LockKeyhole className="mb-5 h-7 w-7 text-emerald-400" /><span className="block text-xl font-bold">Private Lobby</span><span className="mt-2 block text-sm leading-6 text-zinc-400">Choose your settings, then share a code or invite a friend. Your room stays out of the catalog.</span>
       </button>
-      <a href={`/play/${mode}/lobbies`} className="rounded-2xl border border-zinc-700 bg-zinc-900 p-6 hover:border-emerald-500 focus-visible:outline-2 focus-visible:outline-emerald-400">
+      <a href={`/play/${mode}/lobbies`} data-link-style="control" className="rounded-2xl border border-zinc-700 bg-zinc-900 p-6 hover:border-emerald-500 focus-visible:outline-2 focus-visible:outline-emerald-400">
         <Globe className="mb-5 h-7 w-7 text-emerald-400" /><span className="block text-xl font-bold">Public Lobby</span><span className="mt-2 block text-sm leading-6 text-zinc-400">Browse live rooms, compare settings and join, or host a public room of your own.</span>
       </a>
     </div>

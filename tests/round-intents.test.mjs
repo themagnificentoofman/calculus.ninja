@@ -54,6 +54,7 @@ test('preparation stores one exact private selection and a separate hold without
  const result=await pending;
  assert.deepEqual(result,{questionSetId:s.identity.id,questionCount:2,status:'PREPARED'});
  const saved=await s.store.get('questionSets/'+result.questionSetId),history=await s.store.get('bankRecent/alice');
+ assert.equal(saved.mcSkipVersion,1);
  assert.equal(saved.questions[0].correctIndex,0);assert.equal(history.issuanceGeneration,1);assert.equal(history.exposures,undefined);
  assert.equal(history.reservations.length,2);assert(history.reservations.every(r=>r.stage==='prepared'&&r.at===s.now()));
  assert.equal((await s.store.get('roundIntents/'+s.identity.id)).preparedHistoryToken,await selectionHistoryToken(history));
@@ -261,6 +262,7 @@ async function activationSetup(){
 }
 test('solo activation atomically commits intent, private receipt, exposure, public game and immutable replay',async()=>{
  const s=await activationSetup(),id=s.identity.id,at=s.now(),result=await s.service.activate(s.identity,s.receipt);
+ assert.equal(result.game.mcSkipVersion,1);assert.equal(result.game.replayVersion,2);assert.equal(s.store.docs.get('roundActivations/'+id).mcSkipVersion,1);assert.equal(s.store.docs.get('replayManifests/'+id).settings.mcSkipVersion,1);
  assert.equal(result.game.status,'active');assert.equal(result.game.startTime,at);assert(result.game.questions.every(q=>q.correctIndex===undefined&&q.explanation===undefined));
  assert.equal(s.store.docs.get('roundIntents/'+id).state,'ISSUED');assert(s.store.docs.get('questionSets/'+id).used);assert.equal(s.store.docs.get('questionSets/'+id).questions,undefined);
  const history=s.store.docs.get('bankRecent/alice');assert.equal(history.issuanceGeneration,2);assert.equal(history.exposures.length,2);assert(history.exposures.every(e=>e.stage==='issued'&&e.at===at));assert(history.reservations.every(r=>r.stage==='issued'&&r.at===at&&r.expiresAt===at+600000));
@@ -315,13 +317,15 @@ test('receipt integrity/body and active recovery bindings fail closed',async()=>
   const s=await activationSetup(),receipt={...s.receipt,[field]:field==='intent_expires'?s.receipt.intent_expires+1:'e'.repeat(64)},writes=s.store.writes;
   await assert.rejects(s.service.activate(s.identity,receipt));assert.equal(s.store.writes,writes);
  }
- for(const kind of ['questions','selection-override','receipt','missing-game','owner']){
+ for(const kind of ['questions','selection-override','receipt','missing-game','owner','game-version','activation-version']){
   const s=await activationSetup(),id=s.identity.id;await s.service.activate(s.identity,s.receipt);
   if(kind==='questions')s.store.docs.get('gameSecrets/'+id).questions[0].correctIndex=2;
   if(kind==='selection-override')s.store.docs.get('roundActivations/'+id).selection.questions=questions();
   if(kind==='receipt')s.store.docs.get('roundActivations/'+id).receipt.body_hash='e'.repeat(64);
   if(kind==='missing-game')s.store.docs.delete('gameSecrets/'+id);
   if(kind==='owner')s.store.docs.get('roundActivations/'+id).uid='bobby';
+  if(kind==='game-version')delete s.store.docs.get('gameSecrets/'+id).mcSkipVersion;
+  if(kind==='activation-version')s.store.docs.get('roundActivations/'+id).mcSkipVersion=2;
   await assert.rejects(s.service.recoverActive(s.identity));
  }
 });
