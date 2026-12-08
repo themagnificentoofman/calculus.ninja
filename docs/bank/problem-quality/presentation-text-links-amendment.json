@@ -1,0 +1,24 @@
+{
+  "version": "text-link-presentation-amendment-v1",
+  "priorManifest": "docs/bank/problem-quality/presentation-m4-amendment.json",
+  "priorSHA256": "e416e9f6ace8c84863e5ef94852b374bb60861be8daf793748ad8995963f7668",
+  "baseline": {
+    "path": "docs/bank/problem-quality/text-links-2026-12-07/baseline-globals.css",
+    "commit": "23b5fcac88ce2e8e9e03b3698ea41ff255cfaf05",
+    "sha256": "4e3f232db6c2d1891f043c870520ecdc8a856be861111dae35bfd527aab3a7e3"
+  },
+  "overrides": {
+    "app/globals.css": {
+      "priorSha256": "4e3f232db6c2d1891f043c870520ecdc8a856be861111dae35bfd527aab3a7e3",
+      "sha256": "4677a153dd3b41ac887c7b7b631e1d51dbeafabe36645c767bcf30fb524e1eb8",
+      "reviewedChange": "Adds only two text-link color variables and scoped anchor/text-action color and decoration rules. Exact reconstruction from the frozen M4 stylesheet preserves every other byte, including mathematical underlines, formula layout and keyboard-focus rules. This amendment changes no mathematical content, saved outcomes or admission decisions."
+    }
+  },
+  "evidence": {
+    "scripts/bank/solution-review/public-source-presentation.mjs": "1991b1071f411fb92f8c6f663865001c6c3344898b61278768e703983d45a2a5",
+    "scripts/bank/solution-review/verify-m4-presentation.mjs": "1b92ea25b20054add10af81ebdaef141ba5d975eb9c1e22dabe953b98ef77892",
+    "scripts/bank/solution-review/verify-text-links-presentation.mjs": "04035e07e2985ee0f62bef37f025beca9500680b60938aabf5def992cd6cedfa",
+    "tests/text-link-presentation.test.mjs": "020eeb45e9b8e844ad37ca0179783646c87a41e86bc3cd8750f09136e9ffea97",
+    "tests/text-links.test.mjs": "c2256a5ac4dffcb02ce23b240db787bbb136121633b8d41f3b8d36704e4c0301"
+  }
+}
