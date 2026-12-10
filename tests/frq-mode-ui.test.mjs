@@ -155,14 +155,15 @@ test('an unsupported saved action version disables FR submission while preservin
   assert.match(renderPanel({...value, answers: {player: {0: answer}}}), /Reference answer/);
 });
 
-test('unavailable grading guidance never offers a competitive or timed reveal', () => {
+test('unavailable grading guidance offers the shared skip action in every live mode', () => {
   const unavailable = { outcome: 'unsupported', feedback: 'This answer contract is not supported.' };
-  for (const context of ['competitive', 'timed']) {
+  for (const context of ['practice', 'competitive', 'timed']) {
     const copy = displayVerdict(unavailable, { context });
     assert.match(copy.feedback, /skip it without a wrong-answer penalty/);
     assert.doesNotMatch(copy.feedback, /reveal/);
   }
-  assert.match(displayVerdict(unavailable).feedback, /reveal the solution/);
+  assert.equal(displayVerdict(unavailable).feedback, displayVerdict(unavailable, { context: 'practice' }).feedback);
+  assert.doesNotMatch(displayVerdict(unavailable, { context: 'replay' }).feedback, /skip|reveal/i);
 });
 
 test('finished FR review uses the saved verdict and preserves neutral finalization', () => {
@@ -294,4 +295,34 @@ test('history distinguishes the no-filter All topics option from a Mixed Topics 
   const html = renderToStaticMarkup(createElement(gameHistory, { uid: 'player' }));
   assert.match(html, /value="all"[^>]*>All topics</);
   assert.match(html, /value="mixed"[^>]*>Mixed Topics</);
+});
+
+
+test('round history distinguishes a recorded empty answer map from missing player evidence', () => {
+  const show = answers => renderToStaticMarkup(createElement(storedDetails, {
+    game: {id: 'round', players: ['player'], responseFormat: 'mixed', answers}, uid: 'player',
+  })).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  const empty = show({player: {}});
+  assert.match(empty, /Recorded answers: 0/);
+  assert.match(empty, /MCQ graded accuracy: No graded answers/);
+  assert.match(empty, /FRQ graded accuracy: No graded answers/);
+  for (const unavailable of [undefined, {}, {other: {}}, {player: []}, {player: {0: null}}]) {
+    const html = show(unavailable);
+    assert.match(html, /Recorded answers: Not recorded/);
+    assert.doesNotMatch(html, /No graded answers|Skipped: 0|Revealed: 0/);
+  }
+});
+
+test('a missing historical format keeps its MC meaning but a future format stays unidentified', () => {
+  const history = (roundFormat, answerFormat) => renderToStaticMarkup(createElement(storedDetails, {game: {
+    id: 'round', ...(roundFormat === undefined ? {} : {responseFormat: roundFormat}), players: ['player'],
+    answers: {player: {0: {...(answerFormat === undefined ? {} : {responseFormat: answerFormat}), correct: true, xp: 10}}},
+  }, uid: 'player'})).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(history(undefined, undefined), /MCQ graded accuracy: 1\/1/);
+  for (const [roundFormat, answerFormat] of [['future-format', 'future-format'], ['mixed', 'future-format'], ['mixed', null]]) {
+    const html = history(roundFormat, answerFormat);
+    assert.match(html, /Accuracy by answer format is unavailable/);
+    assert.match(html, /Recorded answers: 1/);
+    assert.doesNotMatch(html, /MCQ graded accuracy|FRQ graded accuracy/);
+  }
 });
