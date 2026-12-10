@@ -312,3 +312,17 @@ test('round history distinguishes a recorded empty answer map from missing playe
     assert.doesNotMatch(html, /No graded answers|Skipped: 0|Revealed: 0/);
   }
 });
+
+test('a missing historical format keeps its MC meaning but a future format stays unidentified', () => {
+  const history = (roundFormat, answerFormat) => renderToStaticMarkup(createElement(storedDetails, {game: {
+    id: 'round', ...(roundFormat === undefined ? {} : {responseFormat: roundFormat}), players: ['player'],
+    answers: {player: {0: {...(answerFormat === undefined ? {} : {responseFormat: answerFormat}), correct: true, xp: 10}}},
+  }, uid: 'player'})).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  assert.match(history(undefined, undefined), /MCQ graded accuracy: 1\/1/);
+  for (const [roundFormat, answerFormat] of [['future-format', 'future-format'], ['mixed', 'future-format'], ['mixed', null]]) {
+    const html = history(roundFormat, answerFormat);
+    assert.match(html, /Accuracy by answer format is unavailable/);
+    assert.match(html, /Recorded answers: 1/);
+    assert.doesNotMatch(html, /MCQ graded accuracy|FRQ graded accuracy/);
+  }
+});
