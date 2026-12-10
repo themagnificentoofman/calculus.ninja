@@ -296,3 +296,19 @@ test('history distinguishes the no-filter All topics option from a Mixed Topics 
   assert.match(html, /value="all"[^>]*>All topics</);
   assert.match(html, /value="mixed"[^>]*>Mixed Topics</);
 });
+
+
+test('round history distinguishes a recorded empty answer map from missing player evidence', () => {
+  const show = answers => renderToStaticMarkup(createElement(storedDetails, {
+    game: {id: 'round', players: ['player'], responseFormat: 'mixed', answers}, uid: 'player',
+  })).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
+  const empty = show({player: {}});
+  assert.match(empty, /Recorded answers: 0/);
+  assert.match(empty, /MCQ graded accuracy: No graded answers/);
+  assert.match(empty, /FRQ graded accuracy: No graded answers/);
+  for (const unavailable of [undefined, {}, {other: {}}, {player: []}, {player: {0: null}}]) {
+    const html = show(unavailable);
+    assert.match(html, /Recorded answers: Not recorded/);
+    assert.doesNotMatch(html, /No graded answers|Skipped: 0|Revealed: 0/);
+  }
+});
