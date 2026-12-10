@@ -7,7 +7,7 @@ import {build} from 'vite';
 import {createElement} from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 
-let outputDir, Home, GameProgressStats, AuthFixture;
+let outputDir, Home, GameProgressStats, GameResultNotice, ProblemReference, AuthFixture;
 before(async () => {
   await mkdir('.sites-runtime/tests', {recursive: true});
   outputDir = await mkdtemp(path.resolve('.sites-runtime/tests/game-progress-ui-'));
@@ -32,13 +32,13 @@ before(async () => {
       },
       load(id) {
         if (id === '\0game-progress-test-firebase') return 'export const db={};';
-        if (id === '\0game-progress-test-transport') return 'export function apiRequest(){throw Error("No network during Home rendering");}';
+        if (id === '\0game-progress-test-transport') return 'export const gameProgress={}; export function apiRequest(){throw Error("No network during Home rendering");}';
       },
     }],
     build: {
       write: false,
       minify: true,
-      lib: {entry: {Home: 'app/page.tsx', GameProgressStats: 'components/GameProgressStats.tsx', AuthFixture: authPath}, formats: ['es']},
+      lib: {entry: {Home: 'app/page.tsx', GameProgressStats: 'components/GameProgressStats.tsx', GameResultStatus: 'components/GameResultStatus.tsx', ProblemReference: 'components/ProblemReference.tsx', AuthFixture: authPath}, formats: ['es']},
       rolldownOptions: {external: ['react', 'react/jsx-runtime'], output: {entryFileNames: '[name].mjs', chunkFileNames: '[name]-[hash].mjs'}},
     },
   });
@@ -47,6 +47,8 @@ before(async () => {
   }
   ({default: Home} = await import(pathToFileURL(path.join(outputDir, 'Home.mjs')).href));
   ({GameProgressStats} = await import(pathToFileURL(path.join(outputDir, 'GameProgressStats.mjs')).href));
+  ({GameResultNotice} = await import(pathToFileURL(path.join(outputDir, 'GameResultStatus.mjs')).href));
+  ({ProblemReference} = await import(pathToFileURL(path.join(outputDir, 'ProblemReference.mjs')).href));
   ({AuthFixture} = await import(pathToFileURL(path.join(outputDir, 'AuthFixture.mjs')).href));
 });
 after(async () => { if (outputDir) await rm(outputDir, {recursive: true, force: true}); });
@@ -211,5 +213,32 @@ test('malformed activity stays visibly unknown while valid answer statistics rem
     assert.doesNotMatch(html, /Day tracking starts/);
     assert.match(html, /75% graded accuracy/);
     assert.match(html, /40% graded accuracy/);
+  }
+});
+
+
+test('the round result uses the saved rating for every format and preserves a neutral finish', () => {
+  const renderReceipt = receipt => plain(renderToStaticMarkup(createElement(GameResultNotice, {gameId: 'round', receipt, error: '', retry() {}})));
+  for (const statisticsKind of ['mixed', 'free-response', undefined]) {
+    for (const ratingChange of [12, -3]) {
+      const receipt = {statisticsKind, rated: true, counted: true, ratingChange, newRating: 107};
+      assert.match(renderReceipt(receipt), ratingChange > 0 ? /Rating \+12\.0 \(107 total\)/ : /Rating -3\.0 \(107 total\)/);
+    }
+    const neutral = renderReceipt({statisticsKind, rated: false, counted: false, ratingChange: 0, newRating: 107});
+    assert.match(neutral, /Rating unchanged/);
+    assert.doesNotMatch(neutral, /No answers submitted|statistics unchanged/i);
+  }
+  assert.match(renderReceipt({legacy: true}), /Historical result/);
+  assert.match(renderReceipt(null), /Saving result/);
+});
+
+test('copying a problem ID and retrying a result use the shared text-action style', () => {
+  const id = renderToStaticMarkup(createElement(ProblemReference, {problemId: 'sample', problemRevision: 2}));
+  const retry = renderToStaticMarkup(createElement(GameResultNotice, {gameId: 'round', receipt: null, error: 'Please retry.', retry() {}}));
+  for (const [html, label] of [[id, 'Copy problem ID: sample@2'], [retry, 'Retry save']]) {
+    const button = html.match(/<button\b[^>]*>[^<]*<\/button>/)?.[0];
+    assert.ok(button?.includes(label));
+    assert.match(button, /data-link-style="text"/);
+    assert.doesNotMatch(button, /\bunderline\b/);
   }
 });
