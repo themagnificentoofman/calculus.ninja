@@ -5,15 +5,22 @@ import { gameProgress } from '@/lib/game-session';
 import type { ResultReceipt } from '@/lib/game-progress';
 export function GameResultStatus({ gameId }: { gameId: string | null }) {
   const { user } = useAuth();
+  if (!gameId) return null;
+  if (!user) return <p role="status" className="mb-4 text-sm text-zinc-400">Sign in to view your round result.</p>;
+  return <ResultClaim key={JSON.stringify([gameId, user.uid])} gameId={gameId} uid={user.uid} />;
+}
+
+// A late response belongs to its original player and round. Changing either
+// unmounts the old claim, including its saved notice and retry action.
+function ResultClaim({ gameId, uid }: { gameId: string; uid: string }) {
   const [receipt, setReceipt] = useState<ResultReceipt | null>(null);
   const [error, setError] = useState('');
   const save = useCallback(async () => {
-    if (!gameId || !user) return;
     setError('');
-    try { setReceipt(await gameProgress.claimResult(gameId, user.uid)); }
+    try { setReceipt(await gameProgress.claimResult(gameId, uid)); }
     catch { setError('We couldn’t confirm your result. Reconnect and retry.'); }
-  }, [gameId, user]);
-  useEffect(() => { setReceipt(null); void save(); }, [save]);
+  }, [gameId, uid]);
+  useEffect(() => { void save(); }, [save]);
   return <GameResultNotice gameId={gameId} receipt={receipt} error={error} retry={save} />;
 }
 
