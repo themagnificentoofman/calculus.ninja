@@ -155,14 +155,15 @@ test('an unsupported saved action version disables FR submission while preservin
   assert.match(renderPanel({...value, answers: {player: {0: answer}}}), /Reference answer/);
 });
 
-test('unavailable grading guidance never offers a competitive or timed reveal', () => {
+test('unavailable grading guidance offers the shared skip action in every live mode', () => {
   const unavailable = { outcome: 'unsupported', feedback: 'This answer contract is not supported.' };
-  for (const context of ['competitive', 'timed']) {
+  for (const context of ['practice', 'competitive', 'timed']) {
     const copy = displayVerdict(unavailable, { context });
     assert.match(copy.feedback, /skip it without a wrong-answer penalty/);
     assert.doesNotMatch(copy.feedback, /reveal/);
   }
-  assert.match(displayVerdict(unavailable).feedback, /reveal the solution/);
+  assert.equal(displayVerdict(unavailable).feedback, displayVerdict(unavailable, { context: 'practice' }).feedback);
+  assert.doesNotMatch(displayVerdict(unavailable, { context: 'replay' }).feedback, /skip|reveal/i);
 });
 
 test('finished FR review uses the saved verdict and preserves neutral finalization', () => {
