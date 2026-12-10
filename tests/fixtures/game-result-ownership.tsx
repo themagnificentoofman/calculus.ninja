@@ -60,4 +60,7 @@ async function verify() {
   check(!output.querySelector('[role=alert]') && !output.textContent!.includes('Saving'), 'Signed-out screen retained the claim');
   check(pending.length === 0, 'An unexpected claim was sent');
 }
-verify().then(() => console.info('CN_RESULT_PASS'), error => console.error('CN_RESULT_FAIL ' + error.message));
+verify().then(
+  () => fetch('/pass', {method: 'POST'}),
+  error => fetch('/fail', {method: 'POST', body: String(error.message).slice(0, 900)}),
+);

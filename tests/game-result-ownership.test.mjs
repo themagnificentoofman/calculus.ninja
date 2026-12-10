@@ -1,12 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFile, spawn} from 'node:child_process';
-import {createInterface} from 'node:readline';
 import {once} from 'node:events';
-import {mkdtemp, rm, writeFile} from 'node:fs/promises';
+import {mkdtemp, rm} from 'node:fs/promises';
+import {createServer} from 'node:http';
 import {tmpdir} from 'node:os';
 import path from 'node:path';
-import {pathToFileURL} from 'node:url';
 import {promisify} from 'node:util';
 import {build} from 'esbuild';
 
@@ -20,10 +19,11 @@ test('mounted round result ignores earlier rounds and players, including sign-ou
     }
   }
   if (!browser) return t.skip('A local Chromium browser is required for the mounted component');
+  const {stdout: version} = await run(browser, ['--version']);
   const dir = await mkdtemp(path.join(tmpdir(), 'cn-result-ownership-'));
   t.after(() => rm(dir, {recursive: true, force: true}));
-  await build({
-    entryPoints: ['tests/fixtures/game-result-ownership.tsx'], outfile: path.join(dir, 'fixture.js'),
+  const bundle = await build({
+    entryPoints: ['tests/fixtures/game-result-ownership.tsx'], write: false,
     bundle: true, format: 'iife', platform: 'browser', jsx: 'automatic',
     define: {'process.env.NODE_ENV': '"production"'},
     plugins: [{name: 'local-result-claims', setup(plugin) {
@@ -34,23 +34,53 @@ test('mounted round result ignores earlier rounds and players, including sign-ou
       }));
     }}],
   });
-  const html = path.join(dir, 'index.html');
-  await writeFile(html, '<main id="round"></main><pre id="failure"></pre><script src="fixture.js"></script>');
+  const result = Promise.withResolvers();
+  const seen = new Set();
+  const server = createServer((request, response) => {
+    seen.add(request.method + ' ' + request.url?.split('?')[0]);
+    if (request.method === 'GET' && request.url === '/') {
+      response.setHeader('Content-Type', 'text/html; charset=utf-8');
+      response.end(`<main id="round"></main><script>
+        function reportError(text) {fetch('/fail', {method:'POST', body:String(text).slice(0,900)})}
+        addEventListener('error', e => reportError(e.message || 'Fixture script failed'), true);
+        addEventListener('unhandledrejection', e => reportError(e.reason));
+      </script><script src="/fixture.js"></script>`);
+    } else if (request.method === 'GET' && request.url === '/fixture.js') {
+      response.setHeader('Content-Type', 'text/javascript');
+      response.end(bundle.outputFiles[0].contents);
+    } else if (request.method === 'POST' && request.url === '/pass') {
+      response.writeHead(204).end();
+      result.resolve();
+    } else if (request.method === 'POST' && request.url === '/fail') {
+      let error = '';
+      request.on('data', chunk => { error = (error + chunk).slice(0,900); });
+      request.on('end', () => { response.writeHead(204).end(); result.reject(Error(error)); });
+    } else {
+      response.writeHead(404).end();
+    }
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  const {port} = server.address();
   const child = spawn(browser, ['--headless', '--no-sandbox', '--disable-gpu', '--disable-background-networking',
-    '--disable-dev-shm-usage', '--disable-extensions', '--no-first-run', '--host-resolver-rules=MAP * ~NOTFOUND',
-    '--enable-logging=stderr', '--user-data-dir=' + path.join(dir, 'profile'), pathToFileURL(html).href],
+    '--disable-dev-shm-usage', '--disable-extensions', '--no-first-run', '--no-proxy-server',
+    '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--user-data-dir=' + path.join(dir, 'profile'), `http://127.0.0.1:${port}/`],
     {stdio: ['ignore', 'ignore', 'pipe']});
   const closed = once(child, 'close');
-  const deadline = setTimeout(() => child.kill(), 15000);
+  let stderr = '';
+  child.stderr.on('data', chunk => { stderr = (stderr + chunk).slice(-1200); });
+  // A temporary loopback fixture supplies the receipt directly to the test,
+  // independently of Chromium's console logging and its version-specific flags.
+  const deadline = setTimeout(() => result.reject(Error('Local browser fixture timed out')), 30000);
   try {
-    for await (const line of createInterface({input: child.stderr})) {
-      if (line.includes('CN_RESULT_PASS')) return;
-      assert.ok(!line.includes('CN_RESULT_FAIL'), line);
-    }
-    assert.fail('The local browser ended before the fixture reported a result');
+    await Promise.race([result.promise, closed.then(([code, signal]) => { throw Error(`Browser exited (${code}, ${signal})`); })]);
+  } catch (error) {
+    assert.fail(`${error.message} [${version.trim()}; requests: ${[...seen].join(', ') || 'none'}]\n${stderr}`);
   } finally {
     clearTimeout(deadline);
     child.kill();
+    server.closeAllConnections();
+    server.close();
     await closed;
   }
 });
