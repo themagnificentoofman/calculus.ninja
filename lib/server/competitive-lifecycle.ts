@@ -47,7 +47,7 @@ export async function cancelPrivate(store:Store,uid:string,identity:Data,request
 }
 export function privateSet(questions:GameQuestion[],uid:string,identity:Data,at:number){
  check(clock(at)&&clock(at+ttl));
- check(Array.isArray(questions)&&questions.length>=1&&questions.length<=20&&questions.every(q=>q.responseFormat!=='free-response'&&q.problemId&&q.lineageId&&q.constructionFamilyId&&q.familyId&&q.contentHash&&q.choiceOrder?.length===4));
+ check(Array.isArray(questions)&&questions.length>=1&&questions.length<=20&&questions.every(q=>q.problemId&&q.lineageId&&q.constructionFamilyId&&q.familyId&&q.contentHash&&(q.responseFormat==='free-response'?q.answerContractHash===q.freeResponse?.contractHash&&q.answerContractId===q.freeResponse?.contractId:q.choiceOrder?.length===4)));
  return {...identity,host:uid,createdAt:at,deadline:at+ttl,count:questions.length};
 }
 export function preflightHost(history:Data,count:number,time:number){
@@ -74,12 +74,13 @@ function requireSeat(history:Data,id:string,questions:GameQuestion[],at:number,d
 }
 // V2 remains byte-compatible with its saved digest. V3 also binds the
 // catalog window to the exact ordered payload, choices and round snapshot.
-export function competitiveSelectionHash(questions: GameQuestion[], roundSnapshot: unknown, catalogWindow?: unknown) {
- return frDigest(catalogWindow === undefined ? {questions,roundSnapshot} : {version:3,questions,roundSnapshot,catalogWindow});
+export function competitiveSelectionHash(questions: GameQuestion[], roundSnapshot: unknown, catalogWindow?: unknown, questionMix?:GameSession['questionMix'], mcSkipVersion?:GameSession['mcSkipVersion']) {
+ const binding=catalogWindow === undefined ? {questions,roundSnapshot} : {version:3,questions,roundSnapshot,catalogWindow};
+ return frDigest({...binding,...(questionMix?{questionMix}:{}),...(mcSkipVersion!==undefined?{mcSkipVersion}:{})});
 }
 export async function roomFromSet(set:Data,uid:string,history:Data,time:number){
  const v=set.competitiveCreation;check(!Object.hasOwn(set,'pvpGuestHoldVersion')&&knownCompetitiveRecord(v)&&v.host===uid&&v.count===set.questions?.length&&v.deadline===v.createdAt+ttl&&new Date(set.expiresAt).getTime()===v.deadline);
- check(v.selectionHash===await competitiveSelectionHash(set.questions,set.roundSnapshot,v.version===3?v.catalogWindow:undefined),'The saved question set changed.');
+ check(v.selectionHash===await competitiveSelectionHash(set.questions,set.roundSnapshot,v.version===3?v.catalogWindow:undefined,set.questionMix,set.mcSkipVersion),'The saved question set changed.');
  requireSeat(history,v.id,set.questions,v.createdAt,v.deadline,time);
  return {version:v.version,...(v.version===3?{catalogWindow:v.catalogWindow}:{}),id:v.id,createdAt:v.createdAt,deadline:v.deadline,selectionHash:v.selectionHash,seats:{[uid]:{key:v.key,at:v.createdAt}}};
 }
@@ -102,7 +103,7 @@ export async function planCompetitive(tx:Transaction,id:string,before:GameSessio
  const hostLeaving=leaving&&game.players[0]===uid;
  const closing=cancelled||hostLeaving;
  const starting=(!closing)&&((action==='start'&&uid===game.players[0]&&game.mode==='multiplayer'&&game.players.length>=2)||(joining&&game.mode==='pvp'));
- if(!closing&&(joining||starting))check(v.selectionHash===await competitiveSelectionHash(game.questions??[],game.roundSnapshot,v.version===3?v.catalogWindow:undefined),'The saved question set changed.');
+ if(!closing&&(joining||starting))check(v.selectionHash===await competitiveSelectionHash(game.questions??[],game.roundSnapshot,v.version===3?v.catalogWindow:undefined,game.questionMix,game.mcSkipVersion),'The saved question set changed.');
  const affected=new Set(closing?before.players:removed);
  if(!closing){
   if(joining)affected.add(uid);

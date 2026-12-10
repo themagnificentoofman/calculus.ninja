@@ -69,3 +69,17 @@ test('invalid room settings and malformed activation identifiers are rejected',a
   assert.equal(s.calls.length,0);
   await assert.rejects(sendCompetitiveStart(()=>assert.fail('unexpected call'),'host-account',{action:'activate',request,operationId:'unused-test-value'},'a'.repeat(64)));
 });
+
+test('competitive mixed-format starts preserve counts and order through reload, retry and cancellation',async()=>{
+  const s=browser(),uid='host-account';
+  const mixed={...request,questionMix:{multipleChoice:1,freeResponse:2,order:'frq-first'}};
+  s.drop();await assert.rejects(s.client().start(uid,mixed));
+  assert.deepEqual((await s.client().pending(uid,'multiplayer')).request.questionMix,mixed.questionMix);
+  await assert.rejects(s.client().start(uid,{...mixed,questionMix:{...mixed.questionMix,order:'uniform'}}),/different settings/);
+  assert.equal(await s.client().resume(uid,'multiplayer'),room);
+  await s.client().cancel(uid,'multiplayer');
+  for(const call of s.calls.filter(call=>call.resource==='questions'))assert.deepEqual(call.body.questionMix,mixed.questionMix);
+  const invalid=browser();
+  await assert.rejects(invalid.client().start(uid,{...mixed,questionMix:{...mixed.questionMix,freeResponse:3}}));
+  assert.equal(invalid.calls.length,0);
+});

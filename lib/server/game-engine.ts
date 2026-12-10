@@ -4,13 +4,14 @@ import {selectionHistoryToken} from './selection-history-token.mjs';
 import {boundedJsonSnapshot} from './bounded-json-snapshot.mjs';
 import {canonical,hex} from '../bank/compact-codec.mjs';
 import {questionOrderMatches} from '../round-question-config.mjs';
-import {finishTestWithFreeResponse} from './test-round-results.ts';
+import {finishGameIfReady} from './game-results.ts';
 import {isLegacyProblem} from '../bank/legacy-origin.mjs';
-import { applyRatingChange, clampProfileRatings, ratingBalance } from '../rating-floor.ts';
+import { clampProfileRatings, ratingBalance } from '../rating-floor.ts';
 import { lobbyCapacity, pruneLobby, updateLobbyExpiry } from '../lobby.ts';
 import {reviewSavedQuestion} from './solution-presentation.mjs';
-import { calculateProblemXp, calculateRatings, finite, TOPICS, type GameMode } from '../progression.ts';
-import { gamePlayers, nextUnanswered, freeResponseSummary, type GameQuestion, type GameSession, type MatchSettings } from '../game-progress.ts';
+import { calculateProblemXp, finite, TOPICS, type GameMode } from '../progression.ts';
+import { recordGameplayActivity } from '../gameplay-activity.ts';
+import { nextUnanswered, freeResponseSummary, isSkippedMultipleChoiceAnswer, reviewsWaitForRoundEnd, roundAnswerActionsSupported, type GameQuestion, type GameSession, type MatchSettings } from '../game-progress.ts';
 import { recordTransition } from './replay-recording.ts';
 import type { RoundSnapshot, RoundSelectionDiagnostics as SelectionDiagnostics } from '../bank/contracts.ts';
 import {requireCompetitiveWindow, type CompetitiveCatalogWindow} from './competitive-catalog.ts';
@@ -32,18 +33,18 @@ export function publicGame(game: GameSession) {
   const { questions = [], answers = {} } = game;
   // Deliberate public schema: adding a private submission/diagnostic field to a
   // saved round or answer must never publish it by default.
-  const publicKeys = ['mode','status','players','scores','category','difficulty','settings','startTime','deadline','finishedAt','createdAt','progressionVersion','completedPlayers','pendingClaims','receipts','messages','winner','replayVersion','logicalEndAt','endReason','originalTimeLimit','responseFormat','visibility','lobbyExpiresAt'] as const;
+  const publicKeys = ['mode','status','players','scores','category','difficulty','settings','startTime','deadline','finishedAt','createdAt','progressionVersion','completedPlayers','pendingClaims','receipts','messages','winner','replayVersion','replaySequence','logicalEndAt','endReason','originalTimeLimit','responseFormat','freeResponseModeVersion','mcSkipVersion','visibility','lobbyExpiresAt'] as const;
   const rest = Object.fromEntries(publicKeys.filter(k => game[k] !== undefined).map(k => [k, game[k]]));
   return { ...rest, questionCount: questions.length,
     ...(game.questionMix?{questionMix:{multipleChoice:game.questionMix.multipleChoice,freeResponse:game.questionMix.freeResponse,order:game.questionMix.order}}:{}),
     ...(game.timeline ? { timeline: Object.fromEntries(Object.entries(game.timeline).map(([uid,events]) => [uid,events.map(e=>({questionIndex:e.questionIndex,timeMs:e.timeMs}))])) } : {}),
     questions: ['waiting', 'cancelled'].includes(game.status) ? [] : questions.map(q => ({ ...(isLegacyProblem(q)?{legacy:true}:{}), latexProblem: q.latexProblem, ...(q.responseFormat==='free-response'?{responseFormat:'free-response',answerInstructions:q.answerInstructions,assumptions:q.freeResponse.presentation.assumptions,contentHash:q.contentHash,answerContractId:q.answerContractId,answerContractHash:q.answerContractHash,graderVersion:q.graderVersion,parserVersion:q.parserVersion}:{options:q.options}), topic: q.topic, difficulty: q.difficulty, ...(q.contentAttribution?{contentNotice:{credit:q.contentAttribution.credit,sourceUrl:q.contentAttribution.sourceUrl,sourceItem:q.contentAttribution.sourceItem,license:q.contentAttribution.license,licenseUrl:q.contentAttribution.licenseUrl}}:{}), ...(q.problemId ? { problemId: q.problemId, problemRevision: q.problemRevision } : {}) })),
-    answers: Object.fromEntries(Object.entries(answers).map(([uid, values]) => [uid, Object.fromEntries(Object.entries(values).map(([i,a]) => [i,{...(typeof a.correct==='boolean'?{correct:a.correct}:{}),xp:a.xp,timeMs:a.timeMs,...(a.responseFormat==='free-response'?{responseFormat:'free-response',finalization:a.finalization,outcome:a.outcome}:{})}]))])),
+    answers: Object.fromEntries(Object.entries(answers).map(([uid, values]) => [uid, Object.fromEntries(Object.entries(values).map(([i,a]) => [i,{...(typeof a.correct==='boolean'?{correct:a.correct}:{}),xp:a.xp,timeMs:a.timeMs,...(a.responseFormat==='free-response'||isSkippedMultipleChoiceAnswer(a)?{responseFormat:a.responseFormat,finalization:a.finalization,outcome:a.outcome}:{})}]))])),
   };
 }
 function ownProgress(game: GameSession, uid: string) {
   const answers = game.answers?.[uid] || {};
-  return { answers, ...(['free-response','mixed'].includes(game.responseFormat||'')?{freeResponseSummary:freeResponseSummary(game,uid)}:{}), reviews: Object.fromEntries(Object.keys(answers).map(index => {
+  return { answers, ...(game.replaySequence!==undefined?{replaySequence:game.replaySequence}:{}), ...(['free-response','mixed'].includes(game.responseFormat||'')?{freeResponseSummary:freeResponseSummary(game,uid)}:{}), reviews: Object.fromEntries((reviewsWaitForRoundEnd(game)&&game.status!=='finished'?[]:Object.keys(answers)).map(index => {
     const q = game.questions![Number(index)]; if(q.responseFormat==='free-response')return [index,{responseFormat:'free-response',canonicalAnswer:referenceAnswer(q.freeResponse.answer),explanation:q.explanation,...(q.contentAttribution?{contentAttribution:q.contentAttribution}:{})}];const review=reviewSavedQuestion(q); return [index, { ...(q.contentAttribution?{contentAttribution:q.contentAttribution}:{}), correctIndex: q.correctIndex, explanation: review?.steps||q.explanation, ...(review?{solutionReviewVersion:review.version,explanationClarified:review.clarified}:{}) }];
   })) };
 }
@@ -108,9 +109,10 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
     });
   }
   async function storeQuestions(uid: string, mode: GameMode, category: string, difficulty: string, questions: GameQuestion[], relaxation: RoundSnapshot['relaxation'] = 'none', diagnostics?: SelectionDiagnostics, questionMix?:GameSession['questionMix'],selectedFromHistory?:string, compactCompetitiveBank=false, identity?:Data, catalogWindow?:CompetitiveCatalogWindow) {
-    const free=questions.some(q=>q.responseFormat==='free-response');if(free&&mode!=='test')throw new GameError('Free-response questions are available only in individual Test practice.');
+    const free=questions.some(q=>q.responseFormat==='free-response');
+    if(free&&['pvp','multiplayer'].includes(mode)&&!identity)throw new GameError('Please start a new room with the selected question mix.',409);
     // Own the exact validated selection through hashing and transaction retries.
-    const prepared=free||identity?boundedJsonSnapshot({questions,relaxation,...(diagnostics?{diagnostics}:{}),...(questionMix?{questionMix}:{})},{maxBytes:2000000,maxNodes:180000,maxDepth:40}):null;
+    const prepared=free||identity?boundedJsonSnapshot({questions,relaxation,...(diagnostics?{diagnostics}:{}),...(questionMix?{questionMix}:{}),mcSkipVersion:1},{maxBytes:2000000,maxNodes:180000,maxDepth:40}):null;
     if(prepared){questions=prepared.questions;relaxation=prepared.relaxation;diagnostics=prepared.diagnostics;questionMix=prepared.questionMix;}
     if(free&&(typeof selectedFromHistory!=='string'||!/^[a-f0-9]{64}$/.test(selectedFromHistory)))throw new GameError('Your practice history changed while selecting questions. Please request a new round.',409);
     if(free&&questions.some(q=>q.responseFormat!=='free-response')&&!questionMix)throw new GameError('Mixed rounds require explicit question counts and order.');
@@ -122,7 +124,7 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
     const recoverIssued = (existing: Data) => {
       const saved = {questions: existing.questions, relaxation: existing.roundSnapshot?.relaxation,
         ...(existing.roundSnapshot?.diagnostics ? {diagnostics: existing.roundSnapshot.diagnostics} : {}),
-        ...(existing.questionMix ? {questionMix: existing.questionMix} : {})};
+        ...(existing.questionMix ? {questionMix: existing.questionMix} : {}),...(existing.mcSkipVersion!==undefined?{mcSkipVersion:existing.mcSkipVersion}:{})};
       if (existing.uid === uid && existing.mode === mode && existing.category === category &&
           existing.difficulty === difficulty && existing.issuanceBinding === issuanceBinding &&
           Array.isArray(existing.questions) && canonical(saved) === canonical(prepared)) return issued;
@@ -159,7 +161,7 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
         pvpGuestHoldVersion = 1;
       }
       if(created && (!roundSnapshot || now()>=created.deadline))throw new CompetitiveHoldError('This private set has expired.');
-      tx.set(`questionSets/${id}`, { uid, mode, category, difficulty, questions, ...(created?{competitiveCreation:{...created,...(catalogWindow?{version:3,catalogWindow}:{}),selectionHash:await competitiveSelectionHash(questions,roundSnapshot,catalogWindow)}}:{}), ...(pvpGuestHoldVersion ? {pvpGuestHoldVersion} : {}), ...(issuanceBinding?{issuanceBinding}:{}), ...(questionMix?{questionMix}:{}), ...(roundSnapshot ? { roundSnapshot } : {}), expiresAt: new Date(created?.deadline??(now() + 30 * 60_000)) });
+      tx.set(`questionSets/${id}`, { uid, mode, category, difficulty, questions, mcSkipVersion:1, ...(created?{competitiveCreation:{...created,...(catalogWindow?{version:3,catalogWindow}:{}),selectionHash:await competitiveSelectionHash(questions,roundSnapshot,catalogWindow,questionMix,1)}}:{}), ...(pvpGuestHoldVersion ? {pvpGuestHoldVersion} : {}), ...(issuanceBinding?{issuanceBinding}:{}), ...(questionMix?{questionMix}:{}), ...(roundSnapshot ? { roundSnapshot } : {}), expiresAt: new Date(created?.deadline??(now() + 30 * 60_000)) });
       if(created)tx.set(`bankRecent/${uid}`,prepareSeat(recent,id,questions,created.createdAt,created.deadline));
       else if (refs.length) tx.set(`bankRecent/${uid}`, recordExposures(recent, id, questions, 'issued', now()));
       return issued;
@@ -197,6 +199,7 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
       // Prepared protocol-v1 sets require the D1 authorization/activation path.
       // This legacy endpoint must not bypass that gate while it is being built.
       if (set.intentVersion) throw new GameError('This prepared round is not available for activation yet.',409);
+      if(Object.hasOwn(set,'mcSkipVersion')&&set.mcSkipVersion!==1)throw new GameError('This question set uses an unavailable round version.',409);
       if (!p || set.used || new Date(set.expiresAt).getTime() <= now()) throw new GameError('This question set has expired. Please start again.');
       if(Object.hasOwn(set,'competitiveCreation') && (!['pvp','multiplayer'].includes(mode)||!knownCompetitiveRecord(set.competitiveCreation)||set.competitiveCreation.id!==id))throw new CompetitiveHoldError('This private set is unavailable.');
       if ((mode === 'pvp' || mode === 'multiplayer') && (fencedCompetition || set.competitiveCreation?.version === 3)) {
@@ -205,9 +208,9 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
       }
       const room=set.competitiveCreation?await roomFromSet(set,uid,await tx.get('bankRecent/'+uid)||{},now()):null;
       const configuration = settingsFor(mode, input), solo = mode === 'test' || mode === 'rapid', startTime = now() + (mode === 'rapid' ? 3000 : 0);
-      const free=set.questions.some((q:GameQuestion)=>q.responseFormat==='free-response'),mixed=free&&set.questions.some((q:GameQuestion)=>q.responseFormat!=='free-response');if(free&&mode!=='test')throw new GameError('This response format is unavailable in this mode.');
+      const free=set.questions.some((q:GameQuestion)=>q.responseFormat==='free-response'),mixed=free&&set.questions.some((q:GameQuestion)=>q.responseFormat!=='free-response');
       if(set.questionMix&&!questionOrderMatches(set.questions,set.questionMix))throw new GameError('The saved question configuration changed.');
-      const game: GameSession = { mode, status: solo ? 'active' : 'waiting', progressionVersion: 3, replayVersion:free?2:1,...(free?{responseFormat:mixed?'mixed' as const:'free-response' as const}:{}),...(set.questionMix?{questionMix:set.questionMix}:{}), originalTimeLimit:configuration.timeLimit, players: [uid], scores: { [uid]: 0 }, questions: set.questions, ...(set.roundSnapshot ? { roundSnapshot: set.roundSnapshot } : {}), category: set.category, difficulty: set.difficulty,
+      const game: GameSession = { mode, status: solo ? 'active' : 'waiting', progressionVersion: 3, replayVersion:free||set.mcSkipVersion===1?2:1,...(set.mcSkipVersion===1?{mcSkipVersion:1 as const}:{}),...(free?{responseFormat:mixed?'mixed' as const:'free-response' as const,...(mode!=='test'?{freeResponseModeVersion:1 as const}:{})}:{}),...(set.questionMix?{questionMix:set.questionMix}:{}), originalTimeLimit:configuration.timeLimit, players: [uid], scores: { [uid]: 0 }, questions: set.questions, ...(set.roundSnapshot ? { roundSnapshot: set.roundSnapshot } : {}), category: set.category, difficulty: set.difficulty,
         ...(room?{competitiveRoom:room}:{}),
         ...(mode === 'pvp' && set.pvpGuestHoldVersion === 1 ? {pvpGuestHoldVersion:1 as const} : {}),
         ...(!solo ? { visibility: input.visibility ?? 'private', lobbyPresence: { [uid]: now() } } : {}),
@@ -223,19 +226,26 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
   async function act(uid: string, id: string, action: string, input: Data = {}) {
     identifier(id);
     if(['fr-submit','fr-skip','fr-reveal'].includes(action))return actFreeResponse({store,now,view:playerView,saveGame,saveProfile},uid,id,action,input);
+    if(action==='mc-skip'&&typeof input.requestId!=='string')throw new GameError('Send a valid skip reference.');
     const requestId=typeof input.requestId==='string'?identifier(input.requestId):crypto.randomUUID(),receivedAt=now(),operationId=crypto.randomUUID();
     // A saved MC answer and its rewards share one commit. On retry exhaustion
     // acknowledge only that player's exact answer without replaying the write.
-    const readCommittedAnswer = action === 'answer' && !input.inviteId ? async (get: Store['get']) => {
+    const committedAnswer = (game:GameSession|null, exactReference=false) => {
       const {index, selectedOption, requestId: suppliedId} = input;
-      if (!Number.isInteger(index) || index < 0 || !Number.isInteger(selectedOption) || selectedOption < 0 || selectedOption > 3) return null;
-      const game = await get(`gameSecrets/${id}`) as GameSession | null;
+      if (!Number.isInteger(index) || index < 0 || action==='answer'&&(!Number.isInteger(selectedOption) || selectedOption < 0 || selectedOption > 3)) return null;
       if (!game || game.progressionVersion !== 3 || !game.players.includes(uid)) return null;
+      if(exactReference&&typeof suppliedId!=='string')return null;
       const question = game.questions?.[index];
       const answer = game.answers?.[uid]?.[index];
       if (!question || question.responseFormat === 'free-response' || !answer || answer.responseFormat === 'free-response') return null;
-      if (answer.selectedOption !== selectedOption || (suppliedId !== undefined && answer.requestId !== suppliedId)) return null;
+      if(action==='mc-skip'){
+        if(!Object.hasOwn(game,'mcSkipVersion')||game.replayVersion!==2||!isSkippedMultipleChoiceAnswer(answer)||answer.requestId!==suppliedId)return null;
+      }else if(isSkippedMultipleChoiceAnswer(answer)||answer.selectedOption !== selectedOption || (suppliedId !== undefined && answer.requestId !== suppliedId)) return null;
       return {...playerView(game, uid), answer, duplicate: true, receipt: game.receipts?.[uid] ?? null, serverNow: now()};
+    };
+    const readCommittedAnswer = ['answer','mc-skip'].includes(action) && !input.inviteId ? async (get: Store['get']) => {
+      const game = await get(`gameSecrets/${id}`) as GameSession | null;
+      return committedAnswer(game,!!game&&!roundAnswerActionsSupported(game));
     } : undefined;
     const result=await store.transaction(async tx => {
       const raw = await tx.get(`gameSecrets/${id}`);
@@ -245,6 +255,19 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
       let joining = action === 'join' && !game.players.includes(uid);
       if(!joining&&!game.players.includes(uid)&&action==='leave'&&knownCompetitiveRecord(game.competitiveRoom)&&await closedSeat(tx,id,uid,input.seatOperationId))return {left:true};
       if (!joining) requireMember(game, uid);
+      if(game.status==='waiting'&&!roundAnswerActionsSupported(game)&&['join','start'].includes(action)){
+        if(action==='join'&&!joining)return {...playerView(game,uid),serverNow:now()};
+        throw new GameError('This saved round uses an unavailable answer version.',409);
+      }
+      if(['answer','mc-skip'].includes(action)&&!roundAnswerActionsSupported(game)){
+        const recovered=committedAnswer(game,true);
+        if(recovered)return recovered;
+        throw new GameError('This saved round uses an unavailable answer version.',409);
+      }
+      if(game.status==='active'&&!roundAnswerActionsSupported(game)){
+        if(['view','heartbeat'].includes(action))return {...playerView(game,uid),answer:null,duplicate:false,receipt:game.receipts?.[uid]||null,serverNow:now()};
+        if(['complete','claim'].includes(action))throw new GameError('This saved round uses an unavailable answer version.',409);
+      }
       const time = now(), pruned = pruneLobby(game, time);
       if (action === 'join') joining = !game.players.includes(uid);
       // Joining a waiting room or starting it may reserve or issue its questions.
@@ -278,7 +301,11 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
       }
       const ids = [...new Set([...game.players, ...(joining ? [uid] : [])])];
       const docs = await Promise.all(ids.map(p => tx.get(`users/${p}`)));
-      const recent = (joining&&!holds) || action === 'answer' ? await tx.get(`bankRecent/${uid}`) || {} : null;
+      const recent = (joining&&!holds) || ['answer','mc-skip'].includes(action) ? await tx.get(`bankRecent/${uid}`) || {} : null;
+      // Mixed rounds share one actor/request namespace across formats. A prior
+      // ungraded FR receipt is not in answers, but still owns its request ID.
+      const frReceipt = game.mcSkipVersion===1&&game.responseFormat==='mixed'&&['answer','mc-skip'].includes(action)
+        ?await tx.get(`frSubmissions/${uid}_${id}_${requestId}`):null;
       if (docs.some(p => !p)) throw new GameError('A player profile is unavailable.', 409);
       const profiles = Object.fromEntries(ids.map((p, i) => [p, docs[i]!]));
       const changed = new Set<string>();
@@ -339,29 +366,42 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
           game.status = 'active'; game.startTime = time; game.deadline = time + (game.settings?.winCondition === 'time_limit' ? game.settings.timeLimit * 1000 : 30 * 60_000);
           game.ratingSnapshot = Object.fromEntries(game.players.map(p => [p, snapshot(profiles[p])])); modified = true;
         }
-      } else if (action === 'answer') {
+      } else if (action === 'answer' || action === 'mc-skip') {
         const { index, selectedOption } = input;
+        const skipping=action==='mc-skip';
+        if(skipping&&(game.mcSkipVersion!==1||game.replayVersion!==2))throw new GameError('Skipping is unavailable in this saved round.',409);
         if(game.questions?.[index]?.responseFormat==='free-response')throw new GameError('Enter a mathematical answer for this question.');
-        if (!Number.isInteger(index) || index < 0 || !Number.isInteger(selectedOption) || selectedOption < 0 || selectedOption > 3) throw new GameError('Select a valid answer.');
+        if (!Number.isInteger(index) || index < 0 || skipping&&index >= (game.questions?.length??0) || !skipping&&(!Number.isInteger(selectedOption) || selectedOption < 0 || selectedOption > 3)) throw new GameError('Select a valid answer.');
+        if(frReceipt)throw new GameError('This submission reference was already used for different content.',409);
+        if(game.mcSkipVersion===1){
+          const previous=Object.entries(game.answers?.[uid]||{}).find(([,saved])=>saved.requestId===requestId);
+          if(previous&&(Number(previous[0])!==index||skipping!==isSkippedMultipleChoiceAnswer(previous[1])||!skipping&&previous[1].selectedOption!==selectedOption))throw new GameError('This submission reference was already used for different content.',409);
+        }
         answer = game.answers?.[uid]?.[index];
         if (answer) { duplicate = true; }
-        else if(game.status!=='active'||time<game.startTime!||(!game.deadline||time<game.deadline)&&index!==nextUnanswered(game,uid)){
+        else if(game.status!=='active'||time<game.startTime!||(skipping||!game.deadline||time<game.deadline)&&index!==nextUnanswered(game,uid)){
           const message=game.status!=='active'?'This game has ended.':time<game.startTime!?'The game has not started yet.':'Please answer the current question.';
+          if(skipping)throw new GameError(message,409);
           recordTransition(tx,id,before,game,uid,requestId,receivedAt,time,{index,selectedOption,reason:message},operationId);saveGame(tx,id,game);return {rejected:{message,status:409}};
         }
         else if (!game.deadline || time < game.deadline) {
           if (index !== nextUnanswered(game, uid)) throw new GameError('Please answer the current question.', 409);
           const q = game.questions?.[index]; if (!q) throw new GameError('Question not found.');
-          const correct = selectedOption === q.correctIndex, xp = correct ? calculateProblemXp(game.mode, q.difficulty) : 0;
-          answer = { selectedOption, correct, xp, timeMs: time - game.startTime! };
+          const correct = !skipping && selectedOption === q.correctIndex, xp = correct ? calculateProblemXp(game.mode, q.difficulty) : 0;
+          answer = skipping?{responseFormat:'multiple-choice',finalization:'skipped',outcome:'skipped',xp:0,timeMs:time-game.startTime!}:{ selectedOption, correct, xp, timeMs: time - game.startTime! };
           (game.answers![uid] ||= {})[index] = answer;
           if (recent && q.problemId) tx.set(`bankRecent/${uid}`, recordAttemptedExposures(recent, id, [q], time));
-          game.scores[uid] = finite(game.scores[uid]) + (correct ? 1 : game.mode === 'multiplayer' && game.settings?.penalties ? -1 : 0);
+          game.scores[uid] = finite(game.scores[uid]) + (correct ? 1 : !skipping&&game.mode === 'multiplayer' && game.settings?.penalties ? -1 : 0);
           if (nextUnanswered(game, uid) === game.questions!.length) game.completedPlayers = [...new Set([...game.completedPlayers!, uid])];
-          if (game.mode === 'rapid' && !correct) game.deadline! -= 5000;
-          const p = profiles[uid], topicXp = { ...p.topicXp };
-          topicXp[q.topic] = finite(topicXp[q.topic]) + xp;
-          Object.assign(p, { xp: finite(p.xp) + xp, topicXp, answeredQuestions: finite(p.answeredQuestions) + 1, correctAnswers: finite(p.correctAnswers) + Number(correct) });
+          if (game.mode === 'rapid' && !correct && !skipping) game.deadline! -= 5000;
+          const p = profiles[uid];
+          if(skipping)p.multipleChoiceSkipped=finite(p.multipleChoiceSkipped)+1;
+          else{
+            const topicXp = { ...p.topicXp };
+            topicXp[q.topic] = finite(topicXp[q.topic]) + xp;
+            Object.assign(p, { xp: finite(p.xp) + xp, topicXp, answeredQuestions: finite(p.answeredQuestions) + 1, correctAnswers: finite(p.correctAnswers) + Number(correct) });
+            recordGameplayActivity(p, time);
+          }
           changed.add(uid); modified = true;
           if (correct) { game.timeline ||= {}; (game.timeline[uid] ||= []).push({ questionIndex: index, timeMs: answer.timeMs }); }
         }
@@ -374,33 +414,9 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
         if (last && time - last.timestamp < 750) throw new GameError('Please wait before sending another message.', 429);
         game.messages = [...(game.messages || []).slice(-99), { senderId: uid, senderName: profiles[uid].displayName || 'Player', text, timestamp: time }]; modified = true;
       } else if (!['view', 'complete', 'claim'].includes(action)) throw new GameError('Unsupported game action.');
-      const target = game.mode === 'multiplayer' && game.settings?.winCondition === 'first_to_n' && Object.values(game.scores).some(s => s >= game.settings!.targetScore);
-      if (game.status === 'active' && (target || game.players.every(p => nextUnanswered(game, p) === game.questions!.length) || (game.deadline && time >= game.deadline))) {
-        if(game.mode==='test'&&['free-response','mixed'].includes(game.responseFormat||'')){
-          finishTestWithFreeResponse(game,uid,profiles[uid],time);changed.add(uid);modified=true;
-        }else{
-        game.logicalEndAt=game.deadline&&time>=game.deadline?(action==='answer'&&answer&&!duplicate&&before.deadline!>time?time:game.deadline):time;
-        game.endReason=game.deadline&&time>=game.deadline?'timeout':target?'target_reached':'all_answered';
-        game.status = 'finished'; game.finishedAt = time; game.pendingClaims = []; modified = true;
-        const players = gamePlayers(game), counted = players.some(p => p.attempted > 0), ranked = competitive(game) && players.length > 1;
-        const ratings = ranked ? calculateRatings(players, game.questions!) : {};
-        for (const p of game.players) {
-          const result = ratings[p] || { ratingChange: 0, topicChanges: {}, rated: false, rank: 1, outcome: 'completed' };
-          const profile = clampProfileRatings(profiles[p]);
-          profiles[p] = profile;
-          const balance = applyRatingChange(profile.rating, result.ratingChange);
-          const topicChanges = Object.fromEntries(Object.entries(result.topicChanges).map(([topic, delta]) => [topic, applyRatingChange(profile.topicRatings?.[topic], delta).ratingChange]));
-          game.receipts![p] = { ...result, ...balance, topicChanges, counted };
-          if (!counted) continue;
-          const topicRatings = { ...profile.topicRatings }, topicRatedGames = { ...profile.topicRatedGames };
-          for (const [topic, delta] of Object.entries(topicChanges)) { topicRatings[topic] = ratingBalance(topicRatings[topic]) + delta; topicRatedGames[topic] = finite(topicRatedGames[topic]) + 1; }
-          Object.assign(profile, { gamesPlayed: finite(profile.gamesPlayed) + 1, rating: balance.newRating, topicRatings, topicRatedGames,
-            wins: finite(profile.wins) + Number(ranked && result.outcome === 'win'), losses: finite(profile.losses) + Number(ranked && result.outcome === 'loss'), draws: finite(profile.draws) + Number(ranked && result.outcome === 'draw'),
-            ratedGames: finite(profile.ratedGames, finite(profile.wins) + finite(profile.losses) + finite(profile.draws)) + Number(result.rated) });
-          changed.add(p);
-        }
-      }
-      }
+      const settled=finishGameIfReady(game,profiles,time,action==='answer'&&!!answer&&!duplicate,before.deadline);
+      if(game.status!==before.status)modified=true;
+      for(const player of settled)changed.add(player);
       holds?.commit();
       if (input.inviteId) tx.set(`gameInvites/${input.inviteId}`, { ...invitation, status: 'accepted' });
       if (action === 'claim' && game.status !== 'finished') throw new GameError('This game is still in progress.', 409);
@@ -413,7 +429,7 @@ export function createServerGames(store: Store, now: () => number = Date.now, fe
   }
   async function sync(uid: string) {
     const active = await store.find('gameSecrets', [['players', 'ARRAY_CONTAINS', uid], ['status', 'EQUAL', 'active'], ['deadline', 'LESS_THAN_OR_EQUAL', now()]], 25);
-    for (const g of active) if (g.data.deadline && g.data.deadline <= now()) await act(uid, g.id, 'complete');
+    for (const g of active) if (g.data.deadline && g.data.deadline <= now()&&roundAnswerActionsSupported(g.data)) await act(uid, g.id, 'complete');
   }
   async function sweepLobbies(mode: string) {
     if (!['pvp', 'multiplayer'].includes(mode)) throw new GameError('Choose a competitive mode.');

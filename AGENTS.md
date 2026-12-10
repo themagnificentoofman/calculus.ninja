@@ -24,12 +24,14 @@ This policy does not grant merge, deployment, messaging, spending, or scientific
 ## UI hotfix policy — November 9, 2026
 
 - UI elements appear immediately. Do not add slide-in, fade-in, staggered entrance, scale-in or animated exit effects unless the user explicitly requests an exception. Preserve functional loading indicators and direct interaction feedback.
+- Text hyperlinks and link-style text actions are green and have no underline at rest. Underline them only during pointer hover or an active press, including touch; keep keyboard focus visibly outlined. Use the shared stylesheet and the [writing guide](docs/engineering/WRITING.md) for this site-wide preference. Purpose-built button, card and primary-navigation controls retain their control styling, and mathematical underlines retain their meaning.
 - A settings save operation has one canonical, icon-bearing Save Changes button. Child sections must not add competing save controls. The button is disabled and visibly dimmed while saving or when current values match persisted values, including after reverting an edit.
 - Check the complete composed settings page, including child sections, when adding preferences. Confirm profile fields and all preference switches use the same save operation, and check clean, edited, reverted, saving, success and failure states.
 - Carry hotfixes into unfinished milestone work without overwriting its changes. Preserve checkpoint evidence and document the new release baseline in the continuation prompt.
 
 ## Global public-copy policy — November 11, 2026
 
+- Shared settings use one label owner across game modes and their setup, lobby, recovery, history and replay screens. Follow the [writing guide](docs/engineering/WRITING.md) for canonical terms; the mixed-topic round selection is **Mixed Topics**. Preserve stored codes and distinguish an unrestricted list filter from a mixed-topic round.
 - Everything displayed on the website must be clean and suitable for players. This applies globally: pages, lessons, hints, solutions, settings, gameplay, replay analysis, Help, Contact Us, dialogs, empty states, notices and error messages.
 - Keep development and drafting artifacts out of displayed copy: milestone labels, internal review/admission states, generator or template implementation details, source-code or schema notes, fixture/test text, TODOs, placeholders and author/reviewer instructions. Keep these in private documentation and evidence.
 - Explain real user-facing limits plainly and accurately. Do not hide an unavailable feature or unsupported answer form, claim draft content is approved, or remove required source credits, problem/revision identifiers or a useful Legacy label merely to make the text look finished.
@@ -57,6 +59,13 @@ This policy does not grant merge, deployment, messaging, spending, or scientific
 - From any Study page, make the current location, next useful action and route back to the syllabus easy to find. Offer a searchable index and visible navigation on both wide and narrow screens. Verify these journeys from the hub and from a direct link.
 - Use consistent, text-labeled markings for module progress, problem progress and reading progress. Distinguish learner-set marks from verified grades, difficulty and editorial recommendations. Give each mark an accessible name and a visual cue that works without color or hover. Changing a study mark never grants credit, XP, rating or mastery.
 - Base editorial marks on an explicit curriculum judgment or documented evidence. Use external guides as design references. Check applicable reuse terms and record attribution and modifications for any material incorporated.
+
+## Gameplay progress
+
+- Keep multiple-choice and free-response results separate, each with Correct, Incorrect and Skipped outcomes. Rings include finalized skips; graded accuracy includes only correct and incorrect answers. A skip earns no answer credit, XP or wrong-answer penalty. Both formats award the same ordinary XP to the account and the answered problem's topic. Follow the [gameplay progress contract](docs/milestone4/MIXED-ROUND-AMENDMENT.md#gameplay-progress) for qualifying activity and UTC day boundaries.
+- Practice days and streaks measure actual submitted answers. Skips, reveals, Study visits and marks, presence, round creation, replay and duplicate submissions cannot advance them. Do not infer earlier practice days from incomplete history or treat missing tracking as zero lifetime activity.
+- Use one skip control per answer format. Test opens review after a skip; new timed and competitive rounds keep solutions behind the end-of-round gate. Version new skip behavior at issuance, preserve older round contracts, and retain historical Revealed records even when the overview groups them under Skipped.
+- Keep the home overview focused on answer-format rings and practice activity. Preserve the separate topic XP panel; do not add correctness streaks, quests, achievements or Study progress to this overview. Use text labels and counts alongside ring colors, and distinguish an empty history from unavailable statistics.
 
 ## Production QA data
 

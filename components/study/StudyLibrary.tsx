@@ -10,11 +10,11 @@ import {StudyMark,StudyMarkLegend,StudyRecommendation} from './StudyMark';
 
 type Props={lessons:StudySearchEntry[];paths?:PublicStudyPath[];tiers?:PublicStudyTier[];initialSearch?:string;restoreResult?:string};
 const itemLabels={module:'Module', reading:'Reading', exercise:'Practice'};
-const linkClass='text-emerald-300 underline underline-offset-4 focus-visible:outline-emerald-300';
+const linkClass='focus-visible:outline-emerald-300';
 const fieldClass='min-h-11 rounded-lg border border-zinc-700 bg-zinc-950 px-3 text-zinc-100';
 
 export function StudyLibrary({lessons,paths=[],tiers=[],initialSearch='',restoreResult=''}:Props){
- const [filters,setFilters]=useState(()=>studySyllabusState(initialSearch));
+ const [filters,setFilters]=useState(()=>studySyllabusState(initialSearch,restoreResult));
  const [limit,setLimit]=useState(30);
  const results=useMemo(()=>{
   const terms=filters.q.toLocaleLowerCase().split(/\s+/).filter(Boolean);
@@ -27,7 +27,7 @@ export function StudyLibrary({lessons,paths=[],tiers=[],initialSearch='',restore
    }
   }
   return lessons.filter(entry=>{
-   if(filters.kind ? entry.kind!==filters.kind : !filters.q && entry.kind!=='module') return false;
+   if(entry.kind!==filters.kind) return false;
    if((filters.tier||filters.topic)&&!entry.locations.some(l=>ids.has(l.id)))return false;
    const text=(entry.searchText+' '+entry.locations.map(l=>l.title).join(' ')).toLocaleLowerCase();
    return terms.every((t:string)=>text.includes(t));
@@ -73,7 +73,7 @@ export function StudyLibrary({lessons,paths=[],tiers=[],initialSearch='',restore
   <nav aria-label="Study Guide" className="my-7 flex flex-wrap gap-x-5 gap-y-3 text-sm">{paths.length>0&&<a className={linkClass} href="#pathways">Pathways and roadmaps</a>}<a className={linkClass} href="#syllabus">Search the syllabus</a>{tiers.length>0&&<a className={linkClass} href="#difficulty-guides">Difficulty guides</a>}</nav>
   <section id="syllabus" className="scroll-mt-20 border-y border-zinc-800 py-7" aria-labelledby="syllabus-heading"><h2 id="syllabus-heading" className="mb-4 text-2xl font-semibold">Search the syllabus</h2>
    <div className="flex flex-wrap gap-3"><label className="flex min-w-48 flex-1 flex-col gap-1 text-sm"><span className="flex items-center gap-1"><Search size={15} aria-hidden="true"/>Search</span><input type="search" className={fieldClass} value={filters.q} onChange={e=>change('q',e.target.value)} placeholder="Topic, module, reading, or exercise"/></label>
-   <label className="flex flex-col gap-1 text-sm">Resource<select className={fieldClass} value={filters.kind} onChange={e=>change('kind',e.target.value)}><option value="">Browse modules or search all</option>{Object.entries(itemLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
+   <label className="flex flex-col gap-1 text-sm">Resource type<select className={fieldClass} value={filters.kind} onChange={e=>change('kind',e.target.value)}>{Object.entries(itemLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label>
    {!!tiers.length&&<label className="flex flex-col gap-1 text-sm">Tier<select className={fieldClass} value={filters.tier} onChange={e=>change('tier',e.target.value)}><option value="">All tiers</option>{tiers.map(t=><option key={t.id} value={t.id}>{t.title}</option>)}</select></label>}
    {!!topics.size&&<label className="flex flex-col gap-1 text-sm">Topic<select className={fieldClass} value={filters.topic} onChange={e=>change('topic',e.target.value)}><option value="">All topics</option>{Array.from(topics,([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>}</div>
    <div className="my-5"><StudyMarkLegend/></div><p role="status" className="mb-2 text-sm text-zinc-400">{results.length?`${results.length} matching ${results.length===1?'resource':'resources'}`:'No matching resources. Try another term or filter.'}</p>

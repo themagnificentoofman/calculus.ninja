@@ -6,7 +6,7 @@ import { RankIcon, getRankInfo } from '@/components/RankDisplay';
 import { getXpProgress, getLevelFromXp, hasRating } from '@/lib/progression';
 
 import { GameHistory } from '@/components/GameHistory';
-import { FreeResponseStats } from '@/components/FreeResponseStats';
+import { GameProgressStats } from '@/components/GameProgressStats';
 import { WelcomeNetwork } from '@/components/WelcomeNetwork';
 
 export default function Home() {
@@ -41,6 +41,7 @@ export default function Home() {
             </p>
             <a
               href="/auth"
+              data-link-style="control"
               className="group relative px-8 py-4 bg-white text-black rounded-full font-bold text-lg transition-all hover:scale-105 hover:shadow-[0_0_40px_-10px_rgba(255,255,255,0.3)] inline-block"
             >
               <span className="flex items-center gap-2">
@@ -56,7 +57,7 @@ export default function Home() {
             <div className="xl:col-span-4 space-y-6">
               <div className="bg-zinc-900/40 border border-zinc-800/50 rounded-3xl p-6 backdrop-blur-sm">
                 <div className="flex min-w-0 items-center gap-3 sm:gap-5 mb-6 relative pr-10">
-                  <a href="/settings" aria-label="Profile settings" className="absolute top-0 right-0 inline-flex h-11 w-11 items-center justify-center rounded-xl text-zinc-500 hover:bg-zinc-800 hover:text-white transition-colors">
+                  <a href="/settings" data-link-style="control" aria-label="Profile settings" className="absolute top-0 right-0 inline-flex h-11 w-11 items-center justify-center rounded-xl text-zinc-500 hover:bg-zinc-800 hover:text-white transition-colors">
                     <Settings className="w-5 h-5" />
                   </a>
                   {profile?.photoURL ? (
@@ -140,7 +141,7 @@ export default function Home() {
                 </div>
               </div>
 
-              <FreeResponseStats stats={profile?.freeResponseStats}/>
+              <GameProgressStats key={user.uid} profile={profile}/>
               <GameHistory />
             </div>
 
@@ -209,7 +210,7 @@ function StatCard({ label, value, icon }: { label: string, value: number | strin
 
 function ModeCard({ title, description, icon, href, color, borderColor, iconColor, bgImage }: { title: string, description: string, icon: React.ReactNode, href: string, color: string, borderColor: string, iconColor: string, bgImage?: string }) {
   return (
-    <a href={href} className="block h-full group">
+    <a href={href} data-link-style="control" className="block h-full group">
       <div className={`relative h-full p-6 rounded-3xl border ${borderColor} bg-zinc-900/40 backdrop-blur-sm transition-all duration-300 hover:scale-[1.02] hover:shadow-2xl overflow-hidden`}>
         {/* Background Gradient */}
         <div className={`absolute inset-0 bg-gradient-to-br ${color} opacity-20 group-hover:opacity-40 transition-opacity duration-500`} />

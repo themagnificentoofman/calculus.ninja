@@ -24,7 +24,7 @@ export default function HelpPage() {
               <h2 className="text-lg font-semibold">Have a question or feedback?</h2>
               <p className="mt-1 text-sm leading-relaxed text-zinc-400">Report a bug, flag a balance issue, or get in touch.</p>
             </div>
-            <a href="/contact" className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-300"><Mail className="h-4 w-4" aria-hidden="true" />Contact Us<ArrowRight className="h-4 w-4" aria-hidden="true" /></a>
+            <a href="/contact" data-link-style="control" className="inline-flex min-h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-400 px-4 py-3 text-sm font-semibold text-zinc-950 transition-colors hover:bg-emerald-300"><Mail className="h-4 w-4" aria-hidden="true" />Contact Us<ArrowRight className="h-4 w-4" aria-hidden="true" /></a>
           </section>
 
           {/* Rules */}
@@ -39,7 +39,11 @@ export default function HelpPage() {
               <li><strong>No cheating:</strong> Using external calculators (like WolframAlpha, Symbolab) or AI tools during ranked matches is strictly prohibited.</li>
               <li><strong>Time limits:</strong> Rapid uses the time limit you choose, and each incorrect answer removes 5 seconds. In PvP and Multiplayer, you race against others.</li>
               <li><strong>Scoring:</strong> Correct answers increase your score and earn XP. Rating changes only after competitive matches. Incorrect answers may result in penalties depending on the game mode.</li>
-              <li><strong>Match results:</strong> Players who participate rank ahead of those who submit no answers. Players who participate and tie on score share a place. PvP ends when both players finish. A target-score match also ends when a player reaches the target. Timed games use a shared deadline. Other competitive games have a 30-minute limit.</li>
+              <li><strong>Question types:</strong> Test, Rapid, PvP and Multiplayer let you choose multiple-choice and free-response counts and their order. Everyone in a competitive match receives the same questions in the same order.</li>
+              <li><strong>Free response:</strong> An answer the checker cannot grade stays editable and earns no points or penalty. You can edit it and retry, or skip the question.</li>
+              <li><strong>Skipping and review:</strong> You can skip either question type without an incorrect grade, answer XP or wrong-answer penalty. Skipping ends your attempt for that question. In Test, Skip and review opens the worked solution. In Rapid, PvP and Multiplayer, Skip and review later advances without opening the solution; answers and worked solutions open after the entire round ends. Previously started rounds keep their original skip availability and review timing.</li>
+              <li><strong>Mixed Topics:</strong> Questions can come from any eligible topic. A round does not necessarily include every topic.</li>
+              <li><strong>Match results:</strong> Players who submit graded answers rank ahead of those who skip every question or submit no graded answers. Players who participate and tie on score share a place. PvP ends when both players finish. A target-score match also ends when a player reaches the target. Timed games use a shared deadline. Other competitive games have a 30-minute limit.</li>
               <li><strong>Respect others:</strong> Maintain a positive environment in multiplayer modes.</li>
             </ul>
           </section>
@@ -83,10 +87,10 @@ export default function HelpPage() {
               In PvP and Multiplayer, your rating reflects how you finish against each opponent. Beating a higher-rated player earns more than beating a lower-rated player. A tie counts as half a win. Your rating can change by at most 32 points per match, regardless of room size or difficulty. If nobody solves a problem, everyone keeps their rating.
             </p>
             <p className="text-zinc-400 mb-4 leading-relaxed">
-              Overall and topic ratings start at zero and cannot fall below zero. For a topic rating, only questions in that topic that both players attempted count. You are Unrated until your first qualifying competitive result. After that, a zero rating is Bronze.
+              Overall and topic ratings start at zero and cannot fall below zero. For a topic rating, only questions in that topic with graded answers from both players count. Free-response and multiple-choice answers follow the same competitive scoring and rating rules, while their accuracy statistics stay separate. Ungraded submissions and skips supply no correctness result for these comparisons. You are Unrated until your first qualifying competitive result. After that, a zero rating is Bronze.
             </p>
             <p className="text-zinc-400 mb-4 leading-relaxed">
-              Every correct answer earns 10 XP (Easy), 20 XP (Medium), 30 XP (Hard), or 50 XP (Olympiad), in every mode. There are no placement bonuses. Level L requires 100 × L² total XP: level 1 needs 100, level 2 needs 400, and level 3 needs 900. Topic levels follow the same curve.
+              Every correct multiple-choice or free-response answer earns 10 XP (Easy), 20 XP (Medium), 30 XP (Hard), or 50 XP (Olympiad), in every mode. That XP contributes to both your overall level and the answered problem's topic level, including in Mixed Topics rounds. There are no placement or streak bonuses. Level L requires 100 × L² total XP: level 1 needs 100, level 2 needs 400, and level 3 needs 900. Topic levels follow the same curve.
             </p>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="flex items-center gap-4 p-4 bg-zinc-950 rounded-2xl border border-zinc-800">
@@ -138,6 +142,16 @@ export default function HelpPage() {
                   <div className="text-sm text-zinc-500 font-mono">2500+</div>
                 </div>
               </div>
+            </div>
+          </section>
+
+          <section className="bg-zinc-900/40 border border-zinc-800/50 rounded-3xl p-5 sm:p-8">
+            <h2 className="text-xl sm:text-2xl font-bold mb-4">Game progress</h2>
+            <div className="space-y-4 text-zinc-300 leading-relaxed">
+              <p>The home page has separate rings for multiple-choice and free-response results. Each shows Correct, Incorrect and Skipped. The ring total includes graded answers and skips; graded accuracy uses only correct and incorrect answers. An ungraded submission remains outside the ring until you answer or skip that question. These totals count recorded outcomes, so practicing a problem again can contribute another result.</p>
+              <p>Earlier free-response outcomes recorded as Revealed appear in the overview's Skipped segment. Their original labels, answers and history remain unchanged.</p>
+              <p>Practice days, current streak and best streak count days when you submit an accepted gameplay answer, whether correct or incorrect. A saved free-response attempt that the checker cannot grade also counts, unless the input is empty or invalid. Skips, reveals, rejected answers and retries of an already saved submission do not add practice activity.</p>
+              <p>Days run from midnight to midnight UTC. Your current streak stays active through the day after your most recent practice day. Day tracking begins with your first new qualifying answer after this feature becomes available; earlier days are not reconstructed. Study Guide visits and marks, signing in, opening a round and watching a replay do not affect these statistics.</p>
             </div>
           </section>
 

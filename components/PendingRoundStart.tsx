@@ -1,8 +1,10 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {pendingRoundStart} from '@/lib/round-start-browser';
+import {roundTopicLabel} from '@/lib/topic-labels.mjs';
+import {QuestionMixSummary,type QuestionMix} from './RoundQuestionConfig';
 
-type Pending={request:{category:string;difficulty:string;count:number;inviteTo?:string};issued:boolean;roundId?:string};
+type Pending={request:{category:string;difficulty:string;count:number;inviteTo?:string;questionMix?:QuestionMix;responseFormat?:'multiple-choice'|'free-response'};issued:boolean;roundId?:string};
 const controllerMessage=(error:unknown)=>error instanceof Error?error.message:'The pending round could not be recovered. Please retry.';
 
 export function usePendingRoundStart(uid:string|undefined,mode:'test'|'rapid'|'pvp'|'multiplayer',loadRound:(id:string,request?:Pending['request'])=>Promise<boolean>,visibleRoundId?:string|null){
@@ -58,7 +60,8 @@ export function PendingRoundStart({state}:{state:ReturnType<typeof usePendingRou
  return <section aria-label="Pending round" className="mb-6 rounded-2xl border border-amber-400/30 bg-amber-400/5 p-5">
   <h2 className="font-semibold text-amber-200">{pending.issued?'Resume your round':'A round is waiting to start'}</h2>
   <p className="mt-2 text-sm text-zinc-300">{pending.issued?'This round has already started. Resume it to recover your saved progress.':'Resume the saved start, or cancel it before choosing different settings.'}</p>
-  <p className="mt-2 text-sm capitalize text-zinc-400">{pending.request.category==='all'?'Mixed topics':pending.request.category} · {pending.request.difficulty} · {pending.request.count} questions</p>
+  <p className="mt-2 text-sm capitalize text-zinc-400">{roundTopicLabel(pending.request.category)} · {pending.request.difficulty} · {pending.request.count} questions</p>
+  <div className="mt-3"><QuestionMixSummary value={pending.request.questionMix} count={pending.request.count} responseFormat={pending.request.responseFormat} /></div>
   <div className="mt-4 flex flex-wrap gap-3"><button disabled={state.loading} onClick={state.resume} className="min-h-11 rounded-xl bg-emerald-500 px-4 py-2 font-semibold text-black disabled:opacity-40">Resume round</button>
   {!pending.issued&&<button disabled={state.loading} onClick={state.cancel} className="min-h-11 rounded-xl border border-zinc-600 px-4 py-2 text-sm disabled:opacity-40">Cancel pending start</button>}</div>
  </section>;

@@ -31,7 +31,7 @@ export const STUDY_PRESENTATION_FILES = [
  'components/study/StudyDiagram.tsx', 'components/study/StudyLessonReader.tsx', 'components/study/StudyLibrary.tsx',
  'components/study/StudyPathReader.tsx', 'components/study/StudyTierReader.tsx', 'components/MathDisplay.tsx',
  'components/study/StudyMark.tsx', 'lib/study/learner-context.tsx', 'lib/study/marks.mjs', 'lib/study/syllabus.mjs', 'lib/contact-link.mjs',
- 'lib/render-math.mjs', 'lib/math-notation.mjs', 'lib/study/prose.mjs', 'lib/study/public-content.mjs',
+ 'lib/render-math.mjs', 'lib/math-entry.mjs', 'lib/math-notation.mjs', 'lib/study/prose.mjs', 'lib/study/public-content.mjs',
  'lib/study/catalog.ts', 'lib/study/contracts.ts', 'lib/study/editorial.mjs', 'lib/study/pathways.mjs',
  'lib/study/admission.mjs', 'lib/bank/compact-codec.mjs', 'lib/study/practice-link.mjs', 'lib/round-url.mjs',
  'content/study/editorial.json', 'content/study/reference-titles.json', 'lib/server/study-editorial-bindings.json',

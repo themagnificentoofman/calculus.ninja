@@ -1,6 +1,7 @@
 import {withCurrentReviews} from './solution-review-view.mjs';
 import {observeReplay} from './replay/browser-events';
 import {observeGameState} from './game-observer';
+import {createGameSnapshotCache} from './game-snapshots';
 import {normalizeLobbyView} from './lobby';
 import { auth, db } from '@/firebase';
 import { collection, doc, onSnapshot, query, where } from 'firebase/firestore';
@@ -17,19 +18,27 @@ export function gameView(game: any, progress: any = {}) {
 }
 const currentReviews=new Map<string,Record<string,any>>();
 const reviewKey=(uid:string,id:string)=>uid+':'+id;
-const command = async (action: string, gameId?: string, data = {}, expectedUid?: string) => {
-  const result = await apiRequest('games', { action, ...(gameId ? { gameId } : {}), ...data },expectedUid);
-  if(gameId&&auth.currentUser&&result.progress?.reviews){
-    currentReviews.set(reviewKey(auth.currentUser.uid,gameId),result.progress.reviews);
+const gameSnapshots=createGameSnapshotCache();
+function rememberGameView(uid:string,id:string,game:GameSession,progress:any={}) {
+  const reviewed=withCurrentReviews(progress,currentReviews.get(reviewKey(uid,id)));
+  const view=gameView(game,reviewed);
+  const latest=gameSnapshots.accept(uid,id,view);
+  if(latest===view&&reviewed.reviews){
+    currentReviews.set(reviewKey(uid,id),reviewed.reviews);
     if(currentReviews.size>32)currentReviews.delete(currentReviews.keys().next().value!);
   }
-  if (result.game) result.game = gameView(result.game, result.progress);
+  return latest;
+}
+const command = async (action: string, gameId?: string, data = {}, expectedUid?: string) => {
+  const result = await apiRequest('games', { action, ...(gameId ? { gameId } : {}), ...data },expectedUid);
+  if (result.game) result.game = gameId&&auth.currentUser?rememberGameView(auth.currentUser.uid,gameId,result.game,result.progress):gameView(result.game,result.progress);
   return result;
 };
 const seats=createSeatClient({command,currentUid:()=>auth.currentUser?.uid,storage:()=>sessionStorage,randomKey:()=>crypto.randomUUID()});
 export const beginLobbyPagehide=(uid:string|undefined,body:ReturnType<typeof currentLobbyDeparture>)=>seats.pagehide(uid,body);
 export const currentLobbyDeparture=(uid:string|undefined,id:string|null)=>seats.departure(uid,id);
 export const gameProgress = {
+  reconcileGame: (id:string,uid:string,game:GameSession) => gameSnapshots.accept(uid,id,game),
   async createGame(uid: string, mode: GameMode, set: { questionSetId: string }, options: any) {
     return (await apiRequest('games', { action: 'create', mode, questionSetId: set.questionSetId, options }, uid)).id as string;
   },
@@ -47,6 +56,13 @@ export const gameProgress = {
     try{const result=await command('answer',id,{index,selectedOption,requestId},uid);observeReplay(id,'answer_response',{questionIndex:index,requestId,serverEventId:result.answer?.serverEventId},uid);return result;}
     catch(error){observeReplay(id,'submission_rejected',{questionIndex:index,requestId,reason:'transport-uncertain'},uid);throw error;}
   },
+  async skipMultipleChoice(id:string,uid:string,index:number){
+    const key=`mc-skip-request:${uid}:${id}:${index}`;let requestId:string=crypto.randomUUID();
+    try{requestId=localStorage.getItem(key)||requestId;localStorage.setItem(key,requestId);}catch{}
+    observeReplay(id,'submission_started',{questionIndex:index,requestId},uid);
+    try{const result=await command('mc-skip',id,{index,requestId},uid);observeReplay(id,'answer_response',{questionIndex:index,requestId,serverEventId:result.answer?.serverEventId},uid);return result;}
+    catch(error){observeReplay(id,'submission_rejected',{questionIndex:index,requestId,reason:'transport-uncertain'},uid);throw error;}
+  },
   async submitFreeResponse(id:string,uid:string,index:number,action:'fr-submit'|'fr-skip'|'fr-reveal',source:string){
     const body={index,...(action==='fr-submit'?{source}:{})},key=`fr-request:${uid}:${id}:${index}`,identity=JSON.stringify({action,...body});let requestId=crypto.randomUUID();
     try{const saved=JSON.parse(localStorage.getItem(key)||'null');if(saved?.identity===identity&&typeof saved.requestId==='string')requestId=saved.requestId;localStorage.setItem(key,JSON.stringify({identity,requestId}));}catch{}
@@ -62,7 +78,7 @@ export const gameProgress = {
       (next, error) => onSnapshot(doc(db, 'games', id), s => { if (s.exists()) next(normalizeLobbyView(s.data())); else if (!s.metadata.fromCache) next(null); }, error),
       (next, error) => onSnapshot(doc(db, 'games', id, 'reviews', uid), s => next(s.data()), error),
       (game, progress) => {
-        if (auth.currentUser?.uid === uid) callback(gameView(game, withCurrentReviews(progress,currentReviews.get(reviewKey(uid,id)))));
+        if (auth.currentUser?.uid === uid) callback(rememberGameView(uid,id,game,progress));
       },
       onError, onUnavailable);
   },

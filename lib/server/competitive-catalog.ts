@@ -1,4 +1,7 @@
 import {permitsFreshPreparation,savedActivationControl,validPreparationBridge} from './maintenance-intake.mjs';
+import {selectMixedQuestions} from './mixed-question-selection.mjs';
+import type {GameSession,GameQuestion} from '../game-progress.ts';
+import type {RoundSnapshot,RoundSelectionDiagnostics} from '../bank/contracts.ts';
 import {selectBankQuestions} from './compact-bank-selection.ts';
 import {roundCreationPolicy} from './round-creation-policy.mjs';
 import {CompetitiveHoldError} from './competitive-lifecycle.ts';
@@ -10,6 +13,7 @@ export type CompetitiveCatalogWindow = {
   incarnation: string;
   policyHash: string;
 };
+type CompetitiveSelection = {questions:GameQuestion[];relaxation:RoundSnapshot['relaxation'];diagnostics?:RoundSelectionDiagnostics;catalogWindow:CompetitiveCatalogWindow};
 
 function available(condition: unknown): asserts condition {
   if (!condition) throw new CompetitiveHoldError('The problem catalog changed or is unavailable. Please start a new room.');
@@ -23,15 +27,19 @@ async function readWindow(db: Pick<D1Database, 'prepare'>, policyHash: string) {
   return row;
 }
 
-export async function selectCompetitiveQuestions(database: D1Database, input: Parameters<typeof selectBankQuestions>[1]) {
+export async function selectCompetitiveQuestions(database: D1Database, input: Parameters<typeof selectBankQuestions>[1] & {questionMix?:GameSession['questionMix']}):Promise<CompetitiveSelection> {
   available(input.includeLegacy === false);
-  const {selectionPolicyHash} = await roundCreationPolicy(input.difficulty);
+  const {selectionPolicyHash,rounds} = await roundCreationPolicy(input.difficulty);
   const db = database.withSession('first-primary');
   const window = await readWindow(db, selectionPolicyHash);
-  const selected = await selectBankQuestions(db, input, {});
+  // Every participant receives this one immutable set and order. The joint
+  // selector enforces cross-format lineage/family limits without host history.
+  const selected = input.questionMix?.freeResponse
+    ? await selectMixedQuestions(db,input,{}, {rounds})
+    : await selectBankQuestions(db,input,{});
   const end = await readWindow(db, selectionPolicyHash);
   available(end.version === window.version && end.epoch === window.epoch && end.incarnation === window.incarnation);
-  return {...selected, catalogWindow: window};
+  return {...selected, catalogWindow: window} as CompetitiveSelection;
 }
 
 // This read participates in the SAME Firestore transaction as the transition.

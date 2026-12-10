@@ -8,6 +8,7 @@ export function reduceEvent(previous:ReplayState,event:ReplayEvent,playerId:stri
     if(event.type==='countdown_start'){s.startTime=d.startTime;s.deadline=d.deadline??null;}
     if(event.type==='round_start'){s.status='active';s.startTime=d.startTime;s.deadline=d.deadline??null;}
     if(event.type==='answer_accepted'&&event.playerId===playerId){s.accepted={...s.accepted,[d.index]:{selectedOption:d.selectedOption,correct:d.correct,xp:d.xp,serverEventId:event.eventId,at:event.at!}};s.submission='accepted';}
+    if(event.type==='answer_skipped'&&event.schemaVersion===2&&event.playerId===playerId){s.accepted={...s.accepted,[d.index]:{responseFormat:'multiple-choice',finalization:'skipped',outcome:'skipped',xp:d.xp,serverEventId:event.eventId,at:event.at!}};s.submission='accepted';s.selectedOption=null;}
     if(event.type==='answer_finalized'&&event.playerId===playerId){s.accepted={...s.accepted,[d.index]:{responseFormat:'free-response',source:d.source,interpretation:d.interpretation,outcome:d.outcome,finalization:d.finalization,feedback:d.feedback,...(typeof d.correct==='boolean'?{correct:d.correct}:{}),xp:d.xp,serverEventId:event.eventId,at:event.at!}};s.freeResponse={index:d.index,source:d.source,interpretation:d.interpretation,outcome:d.outcome,feedback:d.feedback};s.submission='accepted';}
     if(event.type==='answer_ungraded'&&event.playerId===playerId){s.freeResponse={index:d.index,source:d.source,interpretation:d.interpretation,outcome:d.outcome,feedback:d.feedback};s.submission='rejected';}
     if(event.type==='score_progress'){s.scores={...d.scores};s.progress={...d.progress};}
@@ -48,7 +49,7 @@ export function problemEvidence(data:ReplayData,index:number){
   const events=orderEvents(data.events).filter(e=>e.source==='client'&&e.playerId===data.playerId);
   const exposure=events.filter(e=>e.type==='question_displayed'&&e.data.questionIndex===index),submission=events.find(e=>e.type==='submission_started'&&e.data.questionIndex===index),feedback=events.find(e=>e.type==='feedback_displayed'&&e.data.questionIndex===index);
   const next=feedback?events.find(e=>e.at!>=feedback.at!&&['next','automatic_advance'].includes(e.type)&&e.data.questionIndex===index):undefined;
-  const accepted=data.events.find(e=>e.source==='server'&&['answer_accepted','answer_finalized'].includes(e.type)&&e.playerId===data.playerId&&e.data.index===index);
+  const accepted=data.events.find(e=>e.source==='server'&&(['answer_accepted','answer_finalized'].includes(e.type)||e.type==='answer_skipped'&&e.schemaVersion===2)&&e.playerId===data.playerId&&e.data.index===index);
   // Only closed visible intervals count. Open spans, clock-segment changes, or
   // missing events remain unknown instead of becoming fabricated solve times.
   let visibleMs=0,open:ReplayEvent|undefined,uncertain=false;

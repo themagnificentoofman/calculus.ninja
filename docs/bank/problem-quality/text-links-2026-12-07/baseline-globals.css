@@ -1,0 +1,132 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --font-sans: var(--font-inter, "Inter"), ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: var(--font-jetbrains-mono, "JetBrains Mono"), ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  --bg-color: #ffffff;
+  --card-bg: #f4f4f5;
+  --text-primary: #09090b;
+  --text-secondary: #71717a;
+  --accent-color: #10b981;
+  --hex-color: rgba(0, 0, 0, 0.05);
+}
+
+.dark {
+  color-scheme: dark;
+  --bg-color: #09090b;
+  --card-bg: #18181b;
+  --text-primary: #fafafa;
+  --text-secondary: #a1a1aa;
+  --hex-color: rgba(255, 255, 255, 0.03);
+}
+
+body {
+  background-color: var(--bg-color);
+  color: var(--text-primary);
+}
+
+/* Keep shared controls clear to keyboard and pointer users. */
+:where(a, button, input, select, textarea):focus-visible {
+  outline: 2px solid #34d399;
+  outline-offset: 3px;
+}
+
+button:not(:disabled), [role="button"]:not([aria-disabled="true"]) {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+}
+
+/* A touch hold moves the decorative nodes instead of selecting hero text. */
+.welcome-surface {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.welcome-surface a {
+  -webkit-touch-callout: default;
+}
+
+.hexagon-bg {
+  position: relative;
+}
+
+.hexagon-bg::before {
+  content: "";
+  position: fixed;
+  top: -50%;
+  left: -50%;
+  width: 200%;
+  height: 200%;
+  background-color: var(--bg-color);
+  background-image: 
+    linear-gradient(30deg, var(--hex-color) 12%, transparent 12.5%, transparent 87%, var(--hex-color) 87.5%, var(--hex-color)),
+    linear-gradient(150deg, var(--hex-color) 12%, transparent 12.5%, transparent 87%, var(--hex-color) 87.5%, var(--hex-color)),
+    linear-gradient(30deg, var(--hex-color) 12%, transparent 12.5%, transparent 87%, var(--hex-color) 87.5%, var(--hex-color)),
+    linear-gradient(150deg, var(--hex-color) 12%, transparent 12.5%, transparent 87%, var(--hex-color) 87.5%, var(--hex-color)),
+    linear-gradient(60deg, var(--hex-color) 25%, transparent 25.5%, transparent 75%, var(--hex-color) 75%, var(--hex-color)),
+    linear-gradient(60deg, var(--hex-color) 25%, transparent 25.5%, transparent 75%, var(--hex-color) 75%, var(--hex-color));
+  background-size: 40px 70px;
+  background-position: 0 0, 0 0, 20px 35px, 20px 35px, 0 0, 20px 35px;
+  z-index: -1;
+  pointer-events: none;
+}
+
+/* Custom scrollbar */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #d4d4d8;
+  border-radius: 4px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #a1a1aa;
+}
+
+.dark ::-webkit-scrollbar-thumb {
+  background: #3f3f46;
+}
+.dark ::-webkit-scrollbar-thumb:hover {
+  background: #52525b;
+}
+
+/* Reserve space for fraction descenders inside horizontally scrollable math. */
+.math-display {
+  padding-block: 0.25em;
+}
+
+/* Let KaTeX wrap at mathematical relations/operators without splitting TeX. */
+.math-display .katex-display > .katex,
+.math-display .katex-display > .katex > .katex-html {
+  white-space: normal;
+}
+
+/* Prose wraps normally. Keep each solution equation intact and scrollable;
+   max-content prevents a centered long equation from clipping its left edge. */
+.solution-steps .katex-display > .katex,
+.study-lesson .katex-display > .katex {
+  width: max-content;
+  min-width: 100%;
+  white-space: nowrap;
+}
+.solution-steps .katex-display > .katex > .katex-html,
+.study-lesson .katex-display > .katex > .katex-html {
+  white-space: nowrap;
+}
+
+/* The answer field offers entry tools only, with no context-menu assistance. */
+.math-answer-field::part(menu-toggle) {
+  display: none;
+}

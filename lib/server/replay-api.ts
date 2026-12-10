@@ -127,7 +127,7 @@ export function createReplayApi(deps:{store:Store;verify:(token:string)=>Promise
     for(let n=start;n<Math.min(start+REPLAY_LIMITS.readChunks,manifest.chunkCount);n++){
       const c=await store.get(serverChunkPath(round,n));if(!c){missing.push(n);continue;}
       // Opponent selections, verdict details, request IDs and client traces are private.
-      c.events=c.events.filter((e:ReplayEvent)=>!['answer_accepted','answer_rejected','answer_finalized','answer_ungraded'].includes(e.type)||e.playerId===uid).map((e:ReplayEvent)=>e.playerId===uid?e:{...e,requestId:undefined});chunks.push(c);
+      c.events=c.events.filter((e:ReplayEvent)=>!['answer_accepted','answer_rejected','answer_finalized','answer_ungraded','answer_skipped'].includes(e.type)||e.playerId===uid).map((e:ReplayEvent)=>e.playerId===uid?e:{...e,requestId:undefined});chunks.push(c);
     }
     return reply({chunks,missing,next:Math.min(start+REPLAY_LIMITS.readChunks,manifest.chunkCount),done:start+REPLAY_LIMITS.readChunks>=manifest.chunkCount});
    }

@@ -38,7 +38,7 @@ export function Navbar({showStudy=false}:{showStudy?:boolean}) {
     const active = pathname === href || href==='/study'&&pathname.startsWith('/study/');
     return <a key={href} href={href} aria-current={active ? 'page' : undefined} className={`min-h-11 flex items-center gap-2 rounded-xl px-3 text-sm font-medium ${active ? 'bg-zinc-800 text-emerald-400' : 'text-zinc-300 hover:bg-zinc-800 hover:text-white'}`}><Icon className="h-4 w-4 shrink-0" />{label}</a>;
   });
-  return <nav aria-label="Main navigation" className="sticky top-0 z-30 border-b border-zinc-800/70 bg-zinc-950/95 backdrop-blur-xl">
+  return <nav aria-label="Main navigation" data-link-style="control" className="sticky top-0 z-30 border-b border-zinc-800/70 bg-zinc-950/95 backdrop-blur-xl">
     <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-2 px-3 sm:px-6 lg:px-8">
       <a href="/" aria-label="Calculus Ninja home" className="flex min-w-0 shrink-0 items-center gap-2 rounded-lg">
         <img src="/ninja-logo.png" alt="" width={40} height={40} className="h-10 w-10 shrink-0 object-contain" />

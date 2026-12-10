@@ -6,6 +6,8 @@ import {reserveQuestionSet,reservedIdentities,observeReservedQuestions} from '..
 import {recordExposures} from '../lib/bank/exposure.ts';
 import {createServerGames} from '../lib/server/game-engine.ts';
 import {createGameApi} from '../lib/server/game-api.ts';
+import {freeResponseFixture} from './fixtures/free-response.mjs';
+import {freeResponseQuestions} from '../lib/server/free-response-questions.mjs';
 class MemoryStore {
  docs=new Map();writes=0;tail=Promise.resolve();retry=0;loseAck=false;
  async get(path){return this.docs.has(path)?structuredClone(this.docs.get(path)):null;}
@@ -39,7 +41,7 @@ test('stable account-scoped identity binds every client setting and rejects hidd
  assert.notEqual((await roundIdentity('bobby','operation_one',request)).id,identity.id);
  assert.notEqual((await roundIdentity('alice','operation_two',request)).id,identity.id);
  assert.notEqual((await roundIdentity('alice','operation_one',{...request,difficulty:'hard'})).requestHash,identity.requestHash);
- for(const value of [{...request,count:21},{...request,answer:'secret'},{...request,options:{timeLimit:60}},{...request,questionMix:{multipleChoice:1,freeResponse:2,order:'uniform'}},{...request,mode:'rapid'},{...request,mode:'pvp',responseFormat:'free-response'}])await assert.rejects(roundIdentity('alice','operation_one',value));
+ for(const value of [{...request,count:21},{...request,answer:'secret'},{...request,options:{timeLimit:60}},{...request,questionMix:{multipleChoice:1,freeResponse:2,order:'uniform'}},{...request,mode:'rapid'},{...request,mode:'pvp',responseFormat:'unsupported'}])await assert.rejects(roundIdentity('alice','operation_one',value));
  for(const mode of ['rapid','multiplayer']){
   const options=mode==='rapid'?{timeLimit:60}:{winCondition:'time_limit',targetScore:5,timeLimit:60,penalties:false};
   const a=await roundIdentity('alice','operation_one',{...request,mode,options}),b=await roundIdentity('alice','operation_one',{...request,mode,options:{...options,timeLimit:90}});assert.notEqual(a.requestHash,b.requestHash);
@@ -52,6 +54,7 @@ test('preparation stores one exact private selection and a separate hold without
  const result=await pending;
  assert.deepEqual(result,{questionSetId:s.identity.id,questionCount:2,status:'PREPARED'});
  const saved=await s.store.get('questionSets/'+result.questionSetId),history=await s.store.get('bankRecent/alice');
+ assert.equal(saved.mcSkipVersion,1);
  assert.equal(saved.questions[0].correctIndex,0);assert.equal(history.issuanceGeneration,1);assert.equal(history.exposures,undefined);
  assert.equal(history.reservations.length,2);assert(history.reservations.every(r=>r.stage==='prepared'&&r.at===s.now()));
  assert.equal((await s.store.get('roundIntents/'+s.identity.id)).preparedHistoryToken,await selectionHistoryToken(history));
@@ -259,6 +262,7 @@ async function activationSetup(){
 }
 test('solo activation atomically commits intent, private receipt, exposure, public game and immutable replay',async()=>{
  const s=await activationSetup(),id=s.identity.id,at=s.now(),result=await s.service.activate(s.identity,s.receipt);
+ assert.equal(result.game.mcSkipVersion,1);assert.equal(result.game.replayVersion,2);assert.equal(s.store.docs.get('roundActivations/'+id).mcSkipVersion,1);assert.equal(s.store.docs.get('replayManifests/'+id).settings.mcSkipVersion,1);
  assert.equal(result.game.status,'active');assert.equal(result.game.startTime,at);assert(result.game.questions.every(q=>q.correctIndex===undefined&&q.explanation===undefined));
  assert.equal(s.store.docs.get('roundIntents/'+id).state,'ISSUED');assert(s.store.docs.get('questionSets/'+id).used);assert.equal(s.store.docs.get('questionSets/'+id).questions,undefined);
  const history=s.store.docs.get('bankRecent/alice');assert.equal(history.issuanceGeneration,2);assert.equal(history.exposures.length,2);assert(history.exposures.every(e=>e.stage==='issued'&&e.at===at));assert(history.reservations.every(r=>r.stage==='issued'&&r.at===at&&r.expiresAt===at+600000));
@@ -313,13 +317,15 @@ test('receipt integrity/body and active recovery bindings fail closed',async()=>
   const s=await activationSetup(),receipt={...s.receipt,[field]:field==='intent_expires'?s.receipt.intent_expires+1:'e'.repeat(64)},writes=s.store.writes;
   await assert.rejects(s.service.activate(s.identity,receipt));assert.equal(s.store.writes,writes);
  }
- for(const kind of ['questions','selection-override','receipt','missing-game','owner']){
+ for(const kind of ['questions','selection-override','receipt','missing-game','owner','game-version','activation-version']){
   const s=await activationSetup(),id=s.identity.id;await s.service.activate(s.identity,s.receipt);
   if(kind==='questions')s.store.docs.get('gameSecrets/'+id).questions[0].correctIndex=2;
   if(kind==='selection-override')s.store.docs.get('roundActivations/'+id).selection.questions=questions();
   if(kind==='receipt')s.store.docs.get('roundActivations/'+id).receipt.body_hash='e'.repeat(64);
   if(kind==='missing-game')s.store.docs.delete('gameSecrets/'+id);
   if(kind==='owner')s.store.docs.get('roundActivations/'+id).uid='bobby';
+  if(kind==='game-version')delete s.store.docs.get('gameSecrets/'+id).mcSkipVersion;
+  if(kind==='activation-version')s.store.docs.get('roundActivations/'+id).mcSkipVersion=2;
   await assert.rejects(s.service.recoverActive(s.identity));
  }
 });
@@ -336,4 +342,25 @@ test('rapid activation retains the bound timer while competitive activation rema
   const body={...fixed,history_token:context.historyToken,incarnation:'d'.repeat(64),epoch:7,authorization_deadline:s.now()+30000,protocol_version:1},receipt={...body,body_hash:await frDigest(body),authorized_at:s.now()};
   if(mode==='rapid'){const r=await s.service.activate(identity,receipt);assert.equal(r.game.startTime,s.now()+3000);assert.equal(r.game.deadline,s.now()+63000);assert.equal(r.game.originalTimeLimit,60);}else{const writes=s.store.writes;await assert.rejects(s.service.activate(identity,receipt),/Competitive/);assert.equal(s.store.writes,writes);}
  }
+});
+
+test('authorized Rapid FRQ activation binds question format, countdown, private contract and issued mode rules',async()=>{
+ const s=await setup(),source=await freeResponseFixture();
+ const questions=await freeResponseQuestions([source.record],source.admissions);
+ s.store.docs.set('users/alice',{uid:'alice',rating:0});
+ const request={mode:'rapid',category:'differentiation',difficulty:'easy',count:1,questionMix:{multipleChoice:0,freeResponse:1,order:'frq-first'},options:{timeLimit:60}};
+ const identity=await roundIdentity('alice','rapid_frq_operation',request);
+ await s.service.prepare(identity,{questions,relaxation:'none'},await s.token(),policy);
+ const fixed=await s.service.readAuthorizationIdentity(identity),context=await s.service.readForAuthorization(identity);
+ const {frDigest}=await import('../lib/bank/free-response-record.mjs');
+ const body={...fixed,history_token:context.historyToken,incarnation:'d'.repeat(64),epoch:7,authorization_deadline:s.now()+30000,protocol_version:1};
+ const receipt={...body,body_hash:await frDigest(body),authorized_at:s.now()};
+ const active=await s.service.activate(identity,receipt);
+ assert.equal(active.game.freeResponseModeVersion,1);assert.equal(active.game.responseFormat,'free-response');
+ assert.equal(active.game.startTime,s.now()+3000);assert.equal(active.game.deadline,s.now()+63000);
+ assert.deepEqual(active.game.questionMix,request.questionMix);assert.equal(active.game.questions[0].freeResponse,undefined);
+ assert.deepEqual(s.store.docs.get('replayContent/'+identity.id).questions,questions);
+ const games=createServerGames(s.store,s.now);s.advance(3000);
+ const answered=await games.act('alice',identity.id,'fr-submit',{index:0,source:'x+x',requestId:'authorized_rapid_answer'});
+ assert.equal(answered.answer.correct,true);assert.equal(answered.game.status,'finished');
 });
