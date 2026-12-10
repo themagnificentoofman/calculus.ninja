@@ -136,7 +136,7 @@
     "lib/server/test-round-results.ts": "6182ebfc9e12d10540e1b38793d2aacf35d2ef8a2cda93de4c8eb8bb6fccaaf3",
     "lib/solution-format.mjs": "b3c9856d73f4d596e3d5a7b3b4f9bb66ebf2be33f28c174c1f8ff2b1d46c78b1",
     "lib/study/prose.mjs": "9f7303210c1fb1782212f4827a9a8c31b1f3339483a08d2524db29f20d5aac15",
-    "package-lock.json": "3bc36c35c904282609d021669a54c65fc45b3eef921a0b69a845aadbe1d13443",
+    "package-lock.json": "0567fff0e2835dbfe5dd08d54b99b6e56edc935976dc1661f972c602f9b34ae7",
     "package.json": "64e1071d55a2c627b1b2e414ef97abe32efef88c623e995ac9effd6e5aca6fa6",
     "scripts/bank/checker-source.mjs": "4759648ebce4a8af679e6e96a07e19de54bee1f9f82206f0631a6943384e6faa",
     "scripts/bank/compile-practice-cells.mjs": "6eb8cdf1f0bacb4292f47c0a9bd3c1602bf06b2bf0ea7419d7f1687378fd7747",
@@ -148,5 +148,5 @@
     "scripts/milestone4/round-control.mjs": "32bc466fb20f084731eed01147e3b0691caa04eccd9c35fd75ba13d85f8bb956",
     "scripts/run-framework.mjs": "43930b107bf8e58eff178f496e93389427544aa58536e7ff81caa887cfb22a06"
   },
-  "digest": "9b301f90891eebb4076c7ad52877567d51a1ed5d3f8862ed466142681ea2bdbd"
+  "digest": "d68cfc12b15df9015ac813285af5ec1b6ab188446092fd21b7bb590f79d5955c"
 }
