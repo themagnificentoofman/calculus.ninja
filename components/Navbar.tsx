@@ -1,31 +1,18 @@
 'use client';
 
-import { useState, useSyncExternalStore } from 'react';
+import { useState } from 'react';
 import { usePathname } from 'next/navigation';
 import { Home, Trophy, Settings, HelpCircle, Mail, Menu, X, BookOpen } from 'lucide-react';
 import { useAuth } from '@/components/AuthProvider';
 
-import {studySignInReturn} from '@/lib/study/practice-link.mjs';
-
-function subscribeStudyLocation(onChange:()=>void) {
-  const events=['hashchange','popstate','study-syllabus-change'];
-  for(const name of events)window.addEventListener(name,onChange);
-  return ()=>{for(const name of events)window.removeEventListener(name,onChange);};
-}
-function currentSignInHref() {
-  const here=window.location;
-  const next=studySignInReturn(here.pathname+here.search+here.hash);
-  return next?'/auth?'+new URLSearchParams({next}):'/auth';
-}
-const ordinarySignInHref=()=>'/auth';
-const noLocationChanges=()=>()=>{};
+import {useStudySignIn} from '@/lib/study/use-study-sign-in';
 
 export function Navbar({showStudy=false}:{showStudy?:boolean}) {
   const pathname = usePathname();
   const { user, profile, logout, loading } = useAuth();
   const inStudy=pathname==='/study'||pathname.startsWith('/study/');
   const awaitingIdentity=loading&&(!inStudy||!user);
-  const signInHref=useSyncExternalStore(inStudy?subscribeStudyLocation:noLocationChanges,inStudy?currentSignInHref:ordinarySignInHref,ordinarySignInHref);
+  const signInHref=useStudySignIn(inStudy);
   const [open, setOpen] = useState(false);
   const links = [
     { href: '/', label: 'Home', icon: Home },
