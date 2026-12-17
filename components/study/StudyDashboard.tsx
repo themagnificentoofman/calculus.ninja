@@ -1,10 +1,10 @@
 'use client';
 
-import {useContext,useEffect,useState} from 'react';
+import {useContext,useMemo,useState} from 'react';
 import {BookOpen, CalendarDays, ListChecks, ChartBar} from 'lucide-react';
 import {StudyLearnerContext} from '@/lib/study/learner-context';
 import type {PublicStudyTier,StudySearchEntry} from '@/lib/study/contracts';
-import {dashboardChange,markGroup,studyDashboard} from '@/lib/study/dashboard.mjs';
+import {markGroup,accountDashboard} from '@/lib/study/dashboard.mjs';
 import {StudyMark} from './StudyMark';
 
 const panel='min-w-0 rounded-2xl border border-zinc-800 bg-zinc-950/90 p-4 sm:p-6';
@@ -37,7 +37,7 @@ const dayFormat=new Intl.DateTimeFormat(undefined,{weekday:'long',month:'long',d
 const formatDay=(date:Date)=>dayFormat.format(date);
 const calendarMonth=(date:Date)=>date.toLocaleDateString(undefined,{month:'short'});
 const countLabel=(count:number,noun:string)=>count+' '+noun+(count===1?'':'s');
-type DashboardData=ReturnType<typeof studyDashboard>;
+type DashboardData=ReturnType<typeof accountDashboard>;
 
 function Activity({days}:{days:DashboardData['days']}){
  const [selected,setSelected]=useState('');
@@ -78,27 +78,11 @@ function Activity({days}:{days:DashboardData['days']}){
 }
 
 export function StudyDashboard({entries,tiers}:{entries:StudySearchEntry[];tiers:PublicStudyTier[]}){
- const {uid,loading}=useContext(StudyLearnerContext);
- const [saved,setSaved]=useState<{uid:string|null;data:DashboardData}|null>(null);
+ const {state}=useContext(StudyLearnerContext);
  const [tier,setTier]=useState('');
  const [expanded,setExpanded]=useState(false);
- useEffect(()=>{
-  if(loading)return;
-  const update=()=>{
-   try{setSaved({uid,data:studyDashboard(window.localStorage,uid,entries)});}
-   catch{setSaved({uid,data:studyDashboard(null,uid,entries)});}
-  };
-  update();
-  window.addEventListener(dashboardChange,update);
-  window.addEventListener('storage',update);
-  window.addEventListener('pageshow',update);
-  return ()=>{
-   window.removeEventListener(dashboardChange,update);
-   window.removeEventListener('storage',update);
-   window.removeEventListener('pageshow',update);
-  };
- },[uid,loading,entries]);
- const data=!loading&&saved?.uid===uid?saved.data:null;
+ const data=useMemo(()=>state?accountDashboard(state,entries):null,[state,entries]);
+ if(!data)return <p role="status" className="mt-7 text-zinc-300">Loading study progress…</p>;
  const algebra=entries.find(e=>e.kind==='module'&&e.id==='algebra');
  const recent=data?.recent;
  const active=data?.modules.filter((m:StudySearchEntry)=>['active','skipped'].includes(markGroup(data.statuses[m.resource])))??[];
@@ -112,7 +96,6 @@ export function StudyDashboard({entries,tiers}:{entries:StudySearchEntry[];tiers
     <p className="mt-1 text-zinc-300">{recent?recent.title:algebra?.summary}</p></div>
    {(recent||algebra)&&<a data-link-style="control" className="inline-flex min-h-11 items-center rounded-xl bg-emerald-400 px-4 font-semibold text-zinc-950 hover:bg-emerald-300 focus-visible:outline-emerald-200" href={recent?.resumeHref??algebra?.href}>{recent?'Resume module':'Open Algebra'}</a>}
   </section>
-  <p className="text-sm text-zinc-400">Progress and activity are saved in this browser. Study marks are self-reported.</p>
   <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,2fr)]">
    <section className={panel} aria-labelledby="study-active">
     <h2 id="study-active" className="flex items-center gap-2 text-lg font-semibold"><ListChecks size={19} aria-hidden="true" className="text-emerald-300"/>Active modules</h2>
