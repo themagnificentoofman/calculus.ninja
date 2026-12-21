@@ -68,8 +68,8 @@ export async function studyPathIndex():Promise<PublicStudyPath[]>{
   return [{id:path.id,revision:path.revision,kind:path.kind as PublicStudyPath['kind'],title:path.title,summary:path.summary,objectives:path.objectives,href:`/study/paths/${path.id}`,steps,readiness}];
  });
 }
-export async function studyPathPosition(lessonId:string,pathId?:string):Promise<StudyPathPosition|undefined>{
- const paths=await studyPathIndex();
+export async function studyPathPosition(lessonId:string,pathId?:string,availablePaths?:PublicStudyPath[]):Promise<StudyPathPosition|undefined>{
+ const paths=availablePaths??await studyPathIndex();
  const path=pathId?paths.find(p=>p.id===pathId):paths.find(p=>p.kind!=='division'&&p.steps.some(s=>s.id===lessonId))??paths.find(p=>p.steps.some(s=>s.id===lessonId));
  if(!path)return;
  const index=path.steps.findIndex(s=>s.id===lessonId);if(index<0)return;
