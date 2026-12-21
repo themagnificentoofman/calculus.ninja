@@ -27,6 +27,9 @@ const dashboardSources=[
  'components/study/StudyDashboard.tsx','components/study/StudyVisit.tsx','lib/study/dashboard.mjs',
 ];
 export const STUDY_PRESENTATION_FILES = [
+ 'components/study/StudyReaderLayout.tsx', 'lib/study/navigation.ts', 'app/study/layout.tsx',
+ 'lib/study/account.mjs', 'lib/study/use-study-sign-in.ts', 'components/Navbar.tsx', 'components/AuthProvider.tsx',
+ 'app/api/study/route.ts', 'lib/server/study-api.mjs',
  'app/study/page.tsx', 'app/study/lessons/[lessonId]/page.tsx', 'app/study/paths/[pathId]/page.tsx', 'app/study/tiers/[tierId]/page.tsx',
  'components/study/StudyDiagram.tsx', 'components/study/StudyLessonReader.tsx', 'components/study/StudyLibrary.tsx',
  'components/study/StudyPathReader.tsx', 'components/study/StudyTierReader.tsx', 'components/MathDisplay.tsx',
