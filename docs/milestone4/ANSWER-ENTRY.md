@@ -54,6 +54,7 @@ Limits are enforced independently in entry and grading: submitted source 2,048 c
 
 ## Maintenance requirements
 
+- Compare the complete saved question on the initial read, transactional reread and recovery. Ignore map field order only. Changing an array, value, statement or answer contract must still prevent settlement. Retain the original serialization of submission receipts so a retry can recover its recorded result. Run the reordered and changed question cases in `tests/free-response-flow.test.mjs`.
 - After a MathLive change, check the real Visual editor on the development inspection page. Enter `123`, press Backspace, undo and redo. Both the rendered answer and the preserved source must progress through `123`, `12`, `123`, `12`. Repeat with forward Delete, a selected fraction and an empty result. Check the toolbar, shortcuts and virtual keyboard. A new edit clears redo. A deletion that changes nothing preserves it. Keep the field-specific workaround in `lib/mathfield-history.ts` only while the installed version requires it.
 - Add new answer formats only with typed semantics, whole-domain obligations, independent review, canonical and alternative fixtures, wrong-answer fixtures and adversarial limits. A self-declared `referenceVerified` flag is not admission.
 - Update the Help guide, task instructions, editor spellings, parser, interpretation display, review, replay and fixtures together when a supported notation changes. Do not normalize source into a different mathematical meaning.
