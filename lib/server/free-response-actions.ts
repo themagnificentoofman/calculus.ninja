@@ -1,3 +1,4 @@
+import {frDigest} from '../bank/free-response-record.mjs';
 import {finishGameIfReady} from './game-results.ts';
 import type {Store,Transaction,Data} from './firestore-admin.ts';
 import type {GameSession,FreeResponseQuestion,FreeResponseAnswer} from '../game-progress.ts';
@@ -10,7 +11,9 @@ import {calculateProblemXp,finite} from '../progression.ts';
 import {recordGameplayActivity} from '../gameplay-activity.ts';
 export class FreeResponseError extends Error {status:number;constructor(message:string,status=400){super(message);this.status=status;}}
 const fail=(message:string,status=400):never=>{throw new FreeResponseError(message,status);};
-const digest=async(value:unknown)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))),x=>x.toString(16).padStart(2,'0')).join('');
+// Preserve the byte order of existing submission receipts. Saved question maps
+// use frDigest because GET and batchGet may return fields in different orders.
+const receiptDigest=async(value:unknown)=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(JSON.stringify(value)))),x=>x.toString(16).padStart(2,'0')).join('');
 type Dependencies={store:Store;now:()=>number;view:(g:GameSession,uid:string)=>any;saveGame:(tx:Transaction,id:string,g:GameSession)=>void;saveProfile:(tx:Transaction,uid:string,p:Data)=>void};
 const check=(g:GameSession|undefined,uid:string,index:number):{game:GameSession;question:FreeResponseQuestion}=>{
  if(!g||!g.players.includes(uid))return fail('This round does not belong to you.',403);
@@ -27,7 +30,7 @@ export async function actFreeResponse(deps:Dependencies,uid:string,id:string,act
  const receiptPath=`frSubmissions/${uid}_${id}_${submissionId}`;
  const [snapshot,saved,profileBefore]=await Promise.all([store.get(`gameSecrets/${id}`),store.get(receiptPath),store.get(`users/${uid}`)]);
  const prepared=check(snapshot as GameSession|undefined,uid,index),q=prepared.question;
- const bodyHash=await digest({uid,id,index,problemId:q.problemId,revision:q.problemRevision,contentHash:q.contentHash,contractHash:q.answerContractHash,graderVersion:q.graderVersion,parserVersion:q.parserVersion,action,source});
+ const bodyHash=await receiptDigest({uid,id,index,problemId:q.problemId,revision:q.problemRevision,contentHash:q.contentHash,contractHash:q.answerContractHash,graderVersion:q.graderVersion,parserVersion:q.parserVersion,action,source});
  if(saved&&saved.bodyHash!==bodyHash)return fail('This submission reference was already used for different content.',409);
  if(!saved&&!roundAnswerActionsSupported(prepared.game))return fail('This saved round uses an unavailable answer version.',409);
  const final=prepared.game.answers?.[uid]?.[index];
@@ -37,7 +40,7 @@ export async function actFreeResponse(deps:Dependencies,uid:string,id:string,act
   if(finite(freeResponseAttemptCounts(prepared.game,uid)[index])>=16)return fail('This question has reached its retry limit. You can skip without an incorrect-answer penalty.',429);
  }
  const evaluated:Verdict|null=action==='fr-submit'&&!saved&&!final&&canAccept?gradeAnswer(q.freeResponse,source) as Verdict:null;
- const operationId=crypto.randomUUID(),receivedAt=now(),binding=await digest(q);
+ const operationId=crypto.randomUUID(),receivedAt=now(),binding=await frDigest(q);
  const duplicate=(game:GameSession,old:Data)=>{
   if(old.bodyHash!==bodyHash)return fail('This submission reference was already used for different content.',409);
   return {...deps.view(game,uid),verdict:old.outcome,answer:game.answers?.[uid]?.[index]||null,duplicate:true,serverNow:now()};
@@ -46,7 +49,7 @@ export async function actFreeResponse(deps:Dependencies,uid:string,id:string,act
   const current=check(await tx.get(`gameSecrets/${id}`) as GameSession|undefined,uid,index),game=current.game,question=current.question;
   // Hash comparison covers the whole immutable saved statement/contract as well
   // as its declared identifiers. No client policy is accepted.
-  if(await digest(question)!==binding)return fail('The saved question changed. Reload before trying again.',409);
+  if(await frDigest(question)!==binding)return fail('The saved question changed. Reload before trying again.',409);
   const old=await tx.get(receiptPath);if(old)return duplicate(game,old);
   if(!roundAnswerActionsSupported(game))return fail('This saved round uses an unavailable answer version.',409);
   if(action==='fr-reveal'&&Object.hasOwn(game,'mcSkipVersion'))return fail(game.mode==='test'?'Use Skip and review to finish this question without an incorrect-answer penalty.':'Use Skip and review later to continue. Solutions are available after the round ends.',409);
@@ -102,7 +105,7 @@ export async function actFreeResponse(deps:Dependencies,uid:string,id:string,act
   const [old,raw]=await Promise.all([get(receiptPath),get(`gameSecrets/${id}`)]);
   if(!old)return null;
   const {game,question}=check(raw as GameSession|undefined,uid,index);
-  if(await digest(question)!==binding)return fail('The saved question changed. Reload before trying again.',409);
+  if(await frDigest(question)!==binding)return fail('The saved question changed. Reload before trying again.',409);
   return duplicate(game,old);
  });
 }

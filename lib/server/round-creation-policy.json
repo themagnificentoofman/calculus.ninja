@@ -87,7 +87,7 @@
     "lib/server/content-release.mjs": "2525059069d897ebbd8d98a691cb82491286c69d514f502ba73397252825bde5",
     "lib/server/firebase-token.mjs": "b4cd8a0f831b3b0d8bf98b83d3f24e3a8b7cbfd6d0f9e5ca3b1d8ade0954c73a",
     "lib/server/firestore-admin.ts": "b0c15928a36f70d6acdffbe7592c3cfe941f44b31ad2729571ef750548c87469",
-    "lib/server/free-response-actions.ts": "c6f8da31da89753fd05f641b383c3e098627ff31aa5cc58b7e02228c08852d7d",
+    "lib/server/free-response-actions.ts": "1d8489a911d2ab07ce1b16a65f75a6aa02b980a70e2d44c2ce605d2f51f07d27",
     "lib/server/free-response-admissions.json": "3f58ab56ba23906034c9ac38b77c12114caffd50937eee7d332d8a2d50d1bd0b",
     "lib/server/free-response-catalog-cells.json": "13490283845d58b1b14131973c293deb72a29cd2e40def9eba1341603fb6aac3",
     "lib/server/free-response-eligibility.mjs": "aa7b5df425d2e796339d4657b7067161d3a0af758899aa7ea4b5cfc9c5357e6a",
@@ -148,5 +148,5 @@
     "scripts/milestone4/round-control.mjs": "32bc466fb20f084731eed01147e3b0691caa04eccd9c35fd75ba13d85f8bb956",
     "scripts/run-framework.mjs": "43930b107bf8e58eff178f496e93389427544aa58536e7ff81caa887cfb22a06"
   },
-  "digest": "d68cfc12b15df9015ac813285af5ec1b6ab188446092fd21b7bb590f79d5955c"
+  "digest": "d5bf4b50f8894d98e20dcab7e94b11c0b2742cee1d37fa7595591c6b9d31cdcb"
 }

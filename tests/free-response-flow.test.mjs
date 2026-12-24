@@ -155,6 +155,59 @@ test('historical reveal and submit race settles once, records exposure without f
  assert.equal((await s.store.get('bankRecent/alice')).exposures[0].stage,'attempted');
  await assert.rejects(s.games.act('alice',s.id,'fr-skip',{index:0,requestId:a.submissionId}),/different content/);
 });
+// A Firestore document read and a transaction batch read may enumerate the
+// same map differently. Keep the array order and all values intact.
+const reverseFields = object => Object.fromEntries(Object.entries(object).reverse());
+for (const [action, outcome] of [['fr-submit', 'correct'], ['fr-skip', 'skipped'], ['fr-reveal', 'revealed']]) {
+ test(action + ' tolerates reordered question fields, including on retry', async () => {
+  const {store, games, id} = await setup(1, {legacy: action === 'fr-reveal'});
+  const path = 'gameSecrets/' + id;
+  const input = {index: 0, requestId: 'order_' + action, source: '1/2'};
+  const reorder = async () => {
+   const game = await store.get(path);
+   const q = game.questions[0];
+   q.freeResponse.answer = reverseFields(q.freeResponse.answer);
+   game.questions[0] = reverseFields(q);
+   store.docs.set(path, game);
+  };
+  store.beforeTransaction = reorder;
+  store.retry = 1;
+  const result = await games.act('alice', id, action, input);
+  assert.equal(result.answer.outcome, outcome);
+  const writes = store.writes;
+  store.beforeTransaction = reorder;
+  const repeated = await games.act('alice', id, action, input);
+  assert.equal(repeated.duplicate, true);
+  assert.deepEqual(repeated.answer, result.answer);
+  assert.equal(store.writes, writes);
+  assert.equal((await store.get('users/alice')).xp, action === 'fr-submit' ? 10 : 0);
+ });
+}
+test('receipt recovery accepts reordered fields and rejects changed question content', async () => {
+ const {store, games, id} = await setup();
+ const input = {index: 0, requestId: 'recover_order', source: '1/2'};
+ const submit = () => games.act('alice', id, 'fr-submit', input);
+ const result = await submit();
+ const writes = store.writes;
+ const game = await store.get('gameSecrets/' + id);
+ const question = game.questions[0];
+ question.freeResponse = reverseFields(question.freeResponse);
+ // Simulate the adapter resolving a lost acknowledgement from a read-only transaction.
+ store.transaction = (_, recover) => recover(async path => path === 'gameSecrets/' + id ? clone(game) : store.get(path));
+ assert.deepEqual((await submit()).answer, result.answer);
+ question.freeResponse.allowedOperators = [...question.freeResponse.allowedOperators].reverse();
+ await assert.rejects(submit, /saved question changed/);
+ assert.equal(store.writes, writes);
+});
+test('an altered answer contract blocks all writes even with unchanged identifiers', async () => {
+ const {store, games, id} = await setup();
+ const writes = store.writes;
+ store.beforeTransaction = () => {
+  store.docs.get('gameSecrets/' + id).questions[0].freeResponse.answer.expected = '3/4';
+ };
+ await assert.rejects(games.act('alice', id, 'fr-submit', {index: 0, requestId: 'changed_contract', source: '1/2'}), /saved question changed/);
+ assert.equal(store.writes, writes);
+});
 test('stale snapshot rejects a prepared verdict before any grade or reward is written',async()=>{
  const s=await setup();s.store.beforeTransaction=async()=>{const g=await s.store.get(`gameSecrets/${s.id}`);g.questions[0].latexProblem='changed';s.store.docs.set(`gameSecrets/${s.id}`,g);};await assert.rejects(s.games.act('alice',s.id,'fr-submit',{index:0,source:'1/2',requestId:'stale_answer'}),/changed/);assert.equal((await s.store.get('users/alice')).xp,0);
 });
