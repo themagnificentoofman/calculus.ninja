@@ -2,6 +2,7 @@
 import {InlineMathText} from './InlineMathText';
 import {useEffect,useRef,useState,useId} from 'react';
 import type {MathfieldElement} from 'mathlive';
+import {installDeleteHistory} from '@/lib/mathfield-history';
 import {MathDisplay} from './MathDisplay';
 import {entrySafety,ENTRY_LIMITS,ENTRY_FUNCTION_MACROS,ENTRY_FUNCTION_SHORTCUTS,STRUCTURE_LIMITS,structureTemplate,insertRawTemplate,draftKey,readDraft,writeDraft,clearDraft,browserDraftStorage} from '@/lib/math-entry.mjs';
 
@@ -25,6 +26,8 @@ export default function MathAnswerEditor({scope,instructions,finalized,disabled=
  const rawSelection=useRef({start:0,end:0}),visualSelection=useRef<MathfieldElement['selection']|null>(null),sourceRef=useRef(''),onChangeRef=useRef(onChange),activeScope=useRef(scopeId),lastSafeVisual=useRef('');
  onChangeRef.current=onChange;
  const locked=disabled||finalized;
+ const [history,setHistory]=useState({undo:false,redo:false});
+ const syncHistory=(mf:MathfieldElement)=>setHistory({undo:mf.canUndo(),redo:mf.canRedo()});
  const lockedRef=useRef(locked);lockedRef.current=locked;
  const update=(value:string)=>{if(value.length>ENTRY_LIMITS.draft){setNotice('This paste exceeds the draft limit. Paste a shorter expression.');return;}sourceRef.current=value;setSource(value);onChangeRef.current(value);};
  useEffect(()=>{activeScope.current=scopeId;setReady(false);setNotice('');setStorageFailed(false);const d=finalized?null:readDraft(browserDraftStorage(),scope);const value=d?.source||'';sourceRef.current=value;setSource(value);setBackup(d?.backup||'');setMode(d?.mode||'visual');rawSelection.current=d?.rawSelection||{start:0,end:0};visualSelection.current=d?.visualSelection||null;onChangeRef.current(value);setLoadedScope(scopeId);if(finalized)clearDraft(browserDraftStorage(),scope);
@@ -40,7 +43,11 @@ export default function MathAnswerEditor({scope,instructions,finalized,disabled=
    mf.inlineShortcuts={...mf.inlineShortcuts,...ENTRY_FUNCTION_SHORTCUTS};
    const safe=entrySafety(value);if(safe){setMode('raw');setNotice(safe);}else if(value){mf.setValue(value,{silenceNotifications:true});if(mf.errors.length){setMode('raw');setNotice('Some notation cannot be edited visually. The complete LaTeX source is retained.');}else if(visualSelection.current){try{mf.selection=visualSelection.current;}catch{}}}
    lastSafeVisual.current=mf.value;
-   const input=()=>{if(composing.current)return;const next=mf.getValue('latex'),problem=entrySafety(next);if(problem){mf.setValue(lastSafeVisual.current,{silenceNotifications:true});setNotice(problem);return;}lastSafeVisual.current=next;update(next);setNotice('');};
+   const removeHistoryFix=installDeleteHistory(mf,MathfieldElement.version);
+   const historyChanged=()=>syncHistory(mf);
+   mf.addEventListener('undo-state-change',historyChanged);
+   historyChanged();
+   const input=()=>{if(composing.current)return;const next=mf.getValue('latex'),problem=entrySafety(next);if(problem){mf.setValue(lastSafeVisual.current,{silenceNotifications:true});historyChanged();setNotice(problem);return;}lastSafeVisual.current=next;update(next);setNotice('');};
    const before=(event:Event)=>{const e=event as InputEvent;if(e.inputType==='insertLineBreak')e.preventDefault();};
    const paste=(event:Event)=>{const e=event as ClipboardEvent,text=e.clipboardData?.getData('text/plain')||'',problem=entrySafety(text);if(problem){e.preventDefault();setNotice(problem+' Switch to LaTeX to keep unsupported source.');}};
    const start=()=>{composing.current=true;},end=()=>{composing.current=false;input();};
@@ -48,7 +55,10 @@ export default function MathAnswerEditor({scope,instructions,finalized,disabled=
    const keyboard=(globalThis as any).mathVirtualKeyboard;
    const geometry=()=>setKeyboardHeight(Math.max(0,keyboard?.boundingRect?.height||0));
    mf.addEventListener('input',input);mf.addEventListener('beforeinput',before);mf.addEventListener('paste',paste);mf.addEventListener('compositionstart',start);mf.addEventListener('compositionend',end);mf.addEventListener('selection-change',selection);keyboard?.addEventListener('geometrychange',geometry);setReady(true);
-   dispose=()=>{mf.removeEventListener('input',input);mf.removeEventListener('beforeinput',before);mf.removeEventListener('paste',paste);mf.removeEventListener('compositionstart',start);mf.removeEventListener('compositionend',end);mf.removeEventListener('selection-change',selection);keyboard?.removeEventListener('geometrychange',geometry);mf.remove();if(field.current===mf)field.current=null;};
+   dispose=()=>{
+    removeHistoryFix();
+    mf.removeEventListener('undo-state-change',historyChanged);
+    mf.removeEventListener('input',input);mf.removeEventListener('beforeinput',before);mf.removeEventListener('paste',paste);mf.removeEventListener('compositionstart',start);mf.removeEventListener('compositionend',end);mf.removeEventListener('selection-change',selection);keyboard?.removeEventListener('geometrychange',geometry);mf.remove();if(field.current===mf)field.current=null;};
   }).catch((error:unknown)=>{if(process.env.NODE_ENV==='development')console.error('Math editor initialization failed',error);if(alive){setMode('raw');setNotice('The visual editor could not load. You can keep editing LaTeX.');}});
   return()=>{alive=false;dispose();};
  // Scope identity is immutable for this mounted question; mode/source changes
@@ -60,7 +70,7 @@ export default function MathAnswerEditor({scope,instructions,finalized,disabled=
  const switchMode=(next:'raw'|'visual')=>{if(composing.current||locked)return;if(next==='raw'){if(field.current)visualSelection.current=field.current.selection;setMode('raw');requestAnimationFrame(()=>{textarea.current?.focus();textarea.current?.setSelectionRange(rawSelection.current.start,rawSelection.current.end);});return;}
   const mf=field.current,problem=entrySafety(source);if(problem){setNotice(problem);return;}if(!mf){setNotice('Visual editor is still loading.');return;}
   // Preserve exact original input even when MathLive serializes it differently.
-  if(mf.getValue('latex')!==source){mf.setValue(source,{silenceNotifications:true});if(mf.errors.length){setNotice('This notation remains editable as LaTeX. No source was discarded.');return;}lastSafeVisual.current=mf.value;setBackup(source);}
+  if(mf.getValue('latex')!==source){mf.setValue(source,{silenceNotifications:true});syncHistory(mf);if(mf.errors.length){setNotice('This notation remains editable as LaTeX. No source was discarded.');return;}lastSafeVisual.current=mf.value;setBackup(source);}
   setMode('visual');setNotice(mf.getValue('latex')===source?'':'Your exact source is retained. Visual edits may normalize its spelling; Restore source keeps the original available.');requestAnimationFrame(()=>{mf.focus();if(visualSelection.current){try{mf.selection=visualSelection.current;}catch{}}});
  };
  const insert=(template:string)=>{if(locked||composing.current)return;if(mode==='visual'&&field.current){field.current.insert(template,{format:'latex',selectionMode:'placeholder',focus:true});return;}const start=textarea.current?.selectionStart??source.length,end=textarea.current?.selectionEnd??start,next=insertRawTemplate(source,template,start,end);update(next.source);requestAnimationFrame(()=>{textarea.current?.focus();textarea.current?.setSelectionRange(next.position,next.position);});};
@@ -68,7 +78,7 @@ export default function MathAnswerEditor({scope,instructions,finalized,disabled=
  const dimensionField=(key:'elements'|'rows'|'columns'|'pieces',label:string,max:number)=><label className="flex flex-col gap-2 text-sm text-zinc-300">{label}<input type="number" min={1} max={max} step={1} inputMode="numeric" value={dimensions[key]||''} onChange={e=>setDimensions({...dimensions,[key]:Number(e.target.value)})} className="min-h-11 w-full rounded-lg border border-zinc-700 bg-zinc-950 px-3 py-2 text-white"/></label>;
  return <section className="min-w-0 rounded-2xl border border-zinc-700 bg-zinc-950/80 p-4" aria-label="Answer editor" style={{scrollMarginBottom:keyboardHeight+24,paddingBottom:keyboardHeight?keyboardHeight+16:undefined}} onKeyDown={e=>{if(e.key==='Enter'&&['MATH-FIELD','TEXTAREA'].includes((e.target as HTMLElement).tagName))e.stopPropagation();}}>
   <p id={`${id}-instructions`} className="mb-4 text-sm text-zinc-300"><InlineMathText text={instructions}/></p>
-  <div className="mb-3 flex flex-wrap items-center gap-2"><button type="button" className={button} aria-pressed={mode==='visual'} disabled={locked} onClick={()=>switchMode('visual')}>Visual</button><button type="button" className={button} aria-pressed={mode==='raw'} disabled={locked} onClick={()=>switchMode('raw')}>LaTeX</button><button type="button" className={button} disabled={locked||mode!=='visual'||!ready} onClick={()=>field.current?.executeCommand('undo')}>Undo</button><button type="button" className={button} disabled={locked||mode!=='visual'||!ready} onClick={()=>field.current?.executeCommand('redo')}>Redo</button><button type="button" className={button} disabled={locked||mode!=='visual'||!ready} onClick={()=>{field.current?.focus();const keyboard=(globalThis as any).mathVirtualKeyboard;keyboard?.visible?keyboard.hide():keyboard?.show();}}>Keyboard</button></div>
+  <div className="mb-3 flex flex-wrap items-center gap-2"><button type="button" className={button} aria-pressed={mode==='visual'} disabled={locked} onClick={()=>switchMode('visual')}>Visual</button><button type="button" className={button} aria-pressed={mode==='raw'} disabled={locked} onClick={()=>switchMode('raw')}>LaTeX</button><button type="button" className={button} disabled={locked||mode!=='visual'||!ready||!history.undo} onPointerDown={e=>e.preventDefault()} onClick={()=>field.current?.executeCommand('undo')}>Undo</button><button type="button" className={button} disabled={locked||mode!=='visual'||!ready||!history.redo} onPointerDown={e=>e.preventDefault()} onClick={()=>field.current?.executeCommand('redo')}>Redo</button><button type="button" className={button} disabled={locked||mode!=='visual'||!ready} onClick={()=>{field.current?.focus();const keyboard=(globalThis as any).mathVirtualKeyboard;keyboard?.visible?keyboard.hide():keyboard?.show();}}>Keyboard</button></div>
   <div hidden={mode!=='visual'} className="min-w-0 overflow-x-auto rounded-xl border border-zinc-700 p-3" ref={host}/>
   {mode==='visual'&&!ready&&<p role="status">Loading the math editor…</p>}
   {mode==='raw'&&<><label htmlFor={`${id}-source`} className="sr-only">Answer in LaTeX</label><textarea id={`${id}-source`} ref={textarea} className="min-h-28 w-full resize-y rounded-xl border border-zinc-700 bg-zinc-950 p-3 font-mono text-sm focus:border-emerald-500" value={source} disabled={locked} spellCheck={false} autoCapitalize="off" autoCorrect="off" aria-describedby={`${id}-instructions ${id}-status`} onCompositionStart={()=>{composing.current=true;}} onCompositionEnd={()=>{composing.current=false;}} onChange={e=>update(e.target.value)} onSelect={e=>{rawSelection.current={start:e.currentTarget.selectionStart,end:e.currentTarget.selectionEnd};}}/><div className="mt-3 min-w-0 overflow-x-auto" aria-label="Live answer preview">{source&&!safety&&<MathDisplay math={source} block answerEntry/>}</div></>}
